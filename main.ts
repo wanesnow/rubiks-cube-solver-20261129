@@ -1,14 +1,342 @@
-// A valid entry that solves nothing: an empty move string for every cube, in the stated format and worth no points.
-// The cube's notation (the facelet string of cube.txt and the 18 moves) is generator/subject/cube.mjs's header in the
-// kit, and the checker replays your moves with that file. Local run on the practice set:
-//   mkdir -p out && MAKEFUN_INPUT_DIR=practice/input MAKEFUN_OUTPUT_DIR=out node starter/main.ts
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
-const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-for (const id of readdirSync(I).sort()) {
-  readFileSync(join(I, id, 'cube.txt'), 'utf8');
-  mkdirSync(join(O, id), { recursive: true });
-  writeFileSync(join(O, id, 'solution.txt'), '\n');
+const faceNames = 'URFDLB';
+const normals = [[0, 1, 0], [1, 0, 0], [0, 0, 1], [0, -1, 0], [-1, 0, 0], [0, 0, -1]];
+const rows = [[0, 0, 1], [0, -1, 0], [0, -1, 0], [0, 0, -1], [0, -1, 0], [0, -1, 0]];
+const columns = [[1, 0, 0], [0, 0, -1], [1, 0, 0], [1, 0, 0], [0, 0, 1], [-1, 0, 0]];
+const cornerPositions = [[1, 1, 1], [-1, 1, 1], [-1, 1, -1], [1, 1, -1], [1, -1, 1], [-1, -1, 1], [-1, -1, -1], [1, -1, -1]];
+const edgePositions = [[1, 1, 0], [0, 1, 1], [-1, 1, 0], [0, 1, -1], [1, -1, 0], [0, -1, 1], [-1, -1, 0], [0, -1, -1], [1, 0, 1], [-1, 0, 1], [-1, 0, -1], [1, 0, -1]];
+const dot = (left, right) => left[0] * right[0] + left[1] * right[1] + left[2] * right[2];
+const geometry = [];
+for (let face = 0; face < 6; face++) {
+  for (let row = -1; row <= 1; row++) {
+    for (let column = -1; column <= 1; column++) {
+      geometry.push({ normal: normals[face], position: normals[face].map((value, axis) => value + row * rows[face][axis] + column * columns[face][axis]) });
+    }
+  }
+}
+function sticker(position, normal) {
+  return geometry.findIndex(value => value.position.every((coordinate, axis) => coordinate === position[axis]) && dot(value.normal, normal) === 1);
+}
+const cornerStickers = cornerPositions.map(position => {
+  const axes = position[0] * position[1] * position[2] === 1 ? [1, 0, 2] : [1, 2, 0];
+  return axes.map(axis => sticker(position, position.map((value, index) => index === axis ? value : 0)));
+});
+const edgeStickers = edgePositions.map(position => {
+  const axes = position[1] !== 0 ? [1, position[0] !== 0 ? 0 : 2] : [2, 0];
+  return axes.map(axis => sticker(position, position.map((value, index) => index === axis ? value : 0)));
+});
+const cornerColors = cornerStickers.map(indices => indices.map(index => Math.floor(index / 9)));
+const edgeColors = edgeStickers.map(indices => indices.map(index => Math.floor(index / 9)));
+
+export function decode(facelets) {
+  const labels = typeof facelets === 'string' ? [...facelets.trim()].map(value => faceNames.indexOf(value)) : facelets;
+  if (labels.length !== 54 || labels.some(value => value < 0 || value > 5)) throw new Error('Invalid facelet string');
+  const cube = new Uint8Array(40);
+  for (let position = 0; position < 8; position++) {
+    const colors = cornerStickers[position].map(index => labels[index]);
+    const orientation = colors.findIndex(color => color === 0 || color === 3);
+    const piece = cornerColors.findIndex(candidate => candidate.every((color, index) => color === colors[(index + orientation) % 3]));
+    if (piece < 0) throw new Error('Invalid corner');
+    cube[position] = piece;
+    cube[position + 8] = orientation;
+  }
+  for (let position = 0; position < 12; position++) {
+    const colors = edgeStickers[position].map(index => labels[index]);
+    let piece = edgeColors.findIndex(candidate => candidate[0] === colors[0] && candidate[1] === colors[1]);
+    let orientation = 0;
+    if (piece < 0) {
+      orientation = 1;
+      piece = edgeColors.findIndex(candidate => candidate[1] === colors[0] && candidate[0] === colors[1]);
+    }
+    if (piece < 0) throw new Error('Invalid edge');
+    cube[position + 16] = piece;
+    cube[position + 28] = orientation;
+  }
+  return cube;
+}
+export function multiply(cube, turn, target = new Uint8Array(40)) {
+  for (let position = 0; position < 8; position++) {
+    const source = turn[position];
+    target[position] = cube[source];
+    target[position + 8] = (cube[source + 8] + turn[position + 8]) % 3;
+  }
+  for (let position = 0; position < 12; position++) {
+    const source = turn[position + 16];
+    target[position + 16] = cube[source + 16];
+    target[position + 28] = cube[source + 28] ^ turn[position + 28];
+  }
+  return target;
+}
+function rotate(vector, normal) {
+  const parallel = dot(vector, normal);
+  return [normal[0] * parallel - normal[1] * vector[2] + normal[2] * vector[1], normal[1] * parallel - normal[2] * vector[0] + normal[0] * vector[2], normal[2] * parallel - normal[0] * vector[1] + normal[1] * vector[0]];
+}
+export const identity = decode(Array.from({ length: 54 }, (_, index) => Math.floor(index / 9)));
+export const turns = [];
+for (let face = 0; face < 6; face++) {
+  const facelets = new Uint8Array(54);
+  for (let source = 0; source < 54; source++) {
+    const value = geometry[source];
+    const affected = dot(value.position, normals[face]) === 1;
+    const position = affected ? rotate(value.position, normals[face]) : value.position;
+    const normal = affected ? rotate(value.normal, normals[face]) : value.normal;
+    const target = geometry.findIndex(candidate => candidate.position.every((coordinate, axis) => coordinate === position[axis]) && candidate.normal.every((coordinate, axis) => coordinate === normal[axis]));
+    facelets[target] = Math.floor(source / 9);
+  }
+  const quarter = decode(facelets);
+  const half = multiply(quarter, quarter);
+  turns.push(quarter, half, multiply(half, quarter));
+}
+
+const factorial = [1, 1, 2, 6, 24, 120, 720, 5040, 40320];
+export function permutationIndex(permutation, start = 0, length = permutation.length - start) {
+  let result = 0;
+  for (let position = 0; position < length - 1; position++) {
+    let smaller = 0;
+    for (let later = position + 1; later < length; later++) if (permutation[start + later] < permutation[start + position]) smaller++;
+    result = result * (length - position) + smaller;
+  }
+  return result;
+}
+function permutationOf(index, length) {
+  const available = Array.from({ length }, (_, position) => position);
+  const result = new Uint8Array(length);
+  for (let position = 0; position < length; position++) {
+    const divisor = factorial[length - position - 1];
+    const selected = Math.floor(index / divisor);
+    result[position] = available.splice(selected, 1)[0];
+    index %= divisor;
+  }
+  return result;
+}
+function twistOf(cube) {
+  let result = 0;
+  for (let position = 8; position < 15; position++) result = result * 3 + cube[position];
+  return result;
+}
+function flipOf(cube) {
+  let result = 0;
+  for (let position = 28; position < 39; position++) result = result * 2 + cube[position];
+  return result;
+}
+const maskIndex = new Int16Array(4096).fill(-1);
+const masks = [];
+for (let mask = 4095; mask >= 0; mask--) {
+  let bits = mask;
+  let count = 0;
+  while (bits) { bits &= bits - 1; count++; }
+  if (count === 4) { maskIndex[mask] = masks.length; masks.push(mask); }
+}
+function sliceOf(cube) {
+  let mask = 0;
+  for (let position = 0; position < 12; position++) if (cube[position + 16] >= 8) mask |= 1 << position;
+  return maskIndex[mask];
+}
+const phaseTwoMoves = [0, 1, 2, 4, 7, 9, 10, 11, 13, 16];
+const allowed = Array.from({ length: 7 }, (_, previous) => Array.from({ length: 18 }, (_, move) => move).filter(move => {
+  const face = Math.floor(move / 3);
+  return face !== previous && face !== previous - 3;
+}));
+const allowedTwo = allowed.map(list => phaseTwoMoves.map((move, index) => list.includes(move) ? index : -1).filter(index => index >= 0));
+
+function distances(firstMoves, secondMoves, firstCount, secondCount, moveCount) {
+  const count = firstCount * secondCount;
+  const result = new Uint8Array(count).fill(255);
+  const queue = new Uint32Array(count);
+  let head = 0;
+  let tail = 1;
+  result[0] = 0;
+  while (head < tail) {
+    const index = queue[head++];
+    const first = Math.floor(index / secondCount) * moveCount;
+    const second = (index % secondCount) * moveCount;
+    const depth = result[index] + 1;
+    for (let move = 0; move < moveCount; move++) {
+      const next = firstMoves[first + move] * secondCount + secondMoves[second + move];
+      if (result[next] === 255) { result[next] = depth; queue[tail++] = next; }
+    }
+  }
+  return result;
+}
+
+export function makeTables() {
+  const twistMoves = new Uint16Array(2187 * 18);
+  const flipMoves = new Uint16Array(2048 * 18);
+  const sliceMoves = new Uint16Array(495 * 18);
+  const cornerMoves = new Uint16Array(40320 * 18);
+  const edgeMoves = new Uint16Array(40320 * 10);
+  const middleMoves = new Uint8Array(24 * 10);
+  const target = new Uint8Array(40);
+  for (let index = 0; index < 2187; index++) {
+    const cube = identity.slice();
+    let value = index;
+    let sum = 0;
+    for (let position = 14; position >= 8; position--) { cube[position] = value % 3; sum += cube[position]; value = Math.floor(value / 3); }
+    cube[15] = (3 - sum % 3) % 3;
+    for (let move = 0; move < 18; move++) twistMoves[index * 18 + move] = twistOf(multiply(cube, turns[move], target));
+  }
+  for (let index = 0; index < 2048; index++) {
+    const cube = identity.slice();
+    let value = index;
+    let parity = 0;
+    for (let position = 38; position >= 28; position--) { cube[position] = value & 1; parity ^= cube[position]; value >>= 1; }
+    cube[39] = parity;
+    for (let move = 0; move < 18; move++) flipMoves[index * 18 + move] = flipOf(multiply(cube, turns[move], target));
+  }
+  for (let index = 0; index < 495; index++) {
+    for (let move = 0; move < 18; move++) {
+      let mask = 0;
+      for (let position = 0; position < 12; position++) if (masks[index] & (1 << turns[move][position + 16])) mask |= 1 << position;
+      sliceMoves[index * 18 + move] = maskIndex[mask];
+    }
+  }
+  for (let index = 0; index < 40320; index++) {
+    const permutation = permutationOf(index, 8);
+    const moved = new Uint8Array(8);
+    for (let move = 0; move < 18; move++) {
+      for (let position = 0; position < 8; position++) moved[position] = permutation[turns[move][position]];
+      cornerMoves[index * 18 + move] = permutationIndex(moved);
+    }
+    for (let move = 0; move < 10; move++) {
+      for (let position = 0; position < 8; position++) moved[position] = permutation[turns[phaseTwoMoves[move]][position + 16]];
+      edgeMoves[index * 10 + move] = permutationIndex(moved);
+    }
+  }
+  const cornerTwoMoves = new Uint16Array(40320 * 10);
+  for (let index = 0; index < 40320; index++) for (let move = 0; move < 10; move++) cornerTwoMoves[index * 10 + move] = cornerMoves[index * 18 + phaseTwoMoves[move]];
+  for (let index = 0; index < 24; index++) {
+    const permutation = permutationOf(index, 4);
+    const moved = new Uint8Array(4);
+    for (let move = 0; move < 10; move++) {
+      for (let position = 0; position < 4; position++) moved[position] = permutation[turns[phaseTwoMoves[move]][position + 24] - 8];
+      middleMoves[index * 10 + move] = permutationIndex(moved);
+    }
+  }
+  return {
+    twistMoves, flipMoves, sliceMoves, cornerMoves, cornerTwoMoves, edgeMoves, middleMoves,
+    twistSlice: distances(twistMoves, sliceMoves, 2187, 495, 18),
+    flipSlice: distances(flipMoves, sliceMoves, 2048, 495, 18),
+    cornerMiddle: distances(cornerTwoMoves, middleMoves, 40320, 24, 10),
+    edgeMiddle: distances(edgeMoves, middleMoves, 40320, 24, 10),
+  };
+}
+
+export function simplify(moves) {
+  const result = moves.slice();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let index = 0; index < result.length - 1; index++) {
+      const first = Math.floor(result[index] / 3);
+      const second = Math.floor(result[index + 1] / 3);
+      if (first === second) {
+        const power = (result[index] % 3 + result[index + 1] % 3 + 2) % 4;
+        result.splice(index, 2, ...(power ? [first * 3 + power - 1] : []));
+        changed = true;
+        break;
+      }
+      if (second === first - 3) {
+        const saved = result[index]; result[index] = result[index + 1]; result[index + 1] = saved;
+        changed = true;
+        break;
+      }
+    }
+  }
+  return result;
+}
+
+export function solve(cube, tables, budget = 3000000) {
+  const { twistMoves, flipMoves, sliceMoves, cornerMoves, cornerTwoMoves, edgeMoves, middleMoves, twistSlice, flipSlice, cornerMiddle, edgeMiddle } = tables;
+  const path = new Int8Array(40);
+  const cubeStack = Array.from({ length: 15 }, () => new Uint8Array(40));
+  cubeStack[0].set(cube);
+  let best = null;
+  let remaining = Infinity;
+  let firstOnly = true;
+  let phaseOneDepth = 0;
+  const twist = twistOf(cube);
+  const flip = flipOf(cube);
+  const slice = sliceOf(cube);
+  const corners = permutationIndex(cube, 0, 8);
+  const initialBound = Math.max(twistSlice[twist * 495 + slice], flipSlice[flip * 495 + slice]);
+
+  function searchTwo(corner, edge, middle, depth, previous, position) {
+    if (cornerMiddle[corner * 24 + middle] > depth || edgeMiddle[edge * 24 + middle] > depth) return false;
+    if (depth === 0) {
+      if (corner !== 0 || edge !== 0 || middle !== 0) return false;
+      const answer = simplify(Array.from(path.subarray(0, position)));
+      if (best === null || answer.length < best.length) best = answer;
+      return true;
+    }
+    const cornerOffset = corner * 10;
+    const edgeOffset = edge * 10;
+    const middleOffset = middle * 10;
+    for (const move of allowedTwo[previous]) {
+      if (--remaining < 0) return false;
+      const nextCorner = cornerTwoMoves[cornerOffset + move];
+      const nextMiddle = middleMoves[middleOffset + move];
+      if (cornerMiddle[nextCorner * 24 + nextMiddle] >= depth) continue;
+      const nextEdge = edgeMoves[edgeOffset + move];
+      if (edgeMiddle[nextEdge * 24 + nextMiddle] >= depth) continue;
+      path[position] = phaseTwoMoves[move];
+      if (searchTwo(nextCorner, nextEdge, nextMiddle, depth - 1, Math.floor(phaseTwoMoves[move] / 3), position + 1)) return true;
+    }
+    return false;
+  }
+  function finish(corner) {
+    for (let position = 0; position < phaseOneDepth; position++) multiply(cubeStack[position], turns[path[position]], cubeStack[position + 1]);
+    const endpoint = cubeStack[phaseOneDepth];
+    const edge = permutationIndex(endpoint, 16, 8);
+    const middle = permutationIndex(endpoint, 24, 4);
+    const lower = Math.max(cornerMiddle[corner * 24 + middle], edgeMiddle[edge * 24 + middle]);
+    const upper = Math.min(18, best === null ? 18 : best.length - phaseOneDepth - 1);
+    for (let depth = lower; depth <= upper && remaining >= 0; depth++) {
+      if (searchTwo(corner, edge, middle, depth, 6, phaseOneDepth)) return firstOnly;
+    }
+    return false;
+  }
+  function searchOne(twist, flip, slice, corner, depth, previous, position) {
+    if (depth === 0) return twist === 0 && flip === 0 && slice === 0 ? finish(corner) : false;
+    const twistOffset = twist * 18;
+    const flipOffset = flip * 18;
+    const sliceOffset = slice * 18;
+    const cornerOffset = corner * 18;
+    for (const move of allowed[previous]) {
+      if (--remaining < 0) return false;
+      const nextSlice = sliceMoves[sliceOffset + move];
+      const nextTwist = twistMoves[twistOffset + move];
+      if (twistSlice[nextTwist * 495 + nextSlice] >= depth) continue;
+      const nextFlip = flipMoves[flipOffset + move];
+      if (flipSlice[nextFlip * 495 + nextSlice] >= depth) continue;
+      path[position] = move;
+      if (searchOne(nextTwist, nextFlip, nextSlice, cornerMoves[cornerOffset + move], depth - 1, Math.floor(move / 3), position + 1)) return true;
+    }
+    return false;
+  }
+  for (phaseOneDepth = initialBound; phaseOneDepth <= 12 && best === null; phaseOneDepth++) searchOne(twist, flip, slice, corners, phaseOneDepth, 6, 0);
+  if (best === null) throw new Error('No two-phase solution');
+  firstOnly = false;
+  remaining = budget;
+  for (phaseOneDepth = initialBound; phaseOneDepth <= 12 && remaining >= 0; phaseOneDepth++) searchOne(twist, flip, slice, corners, phaseOneDepth, 6, 0);
+  return best;
+}
+
+export function moveText(moves) {
+  return moves.map(move => faceNames[Math.floor(move / 3)] + ['', '2', "'"][move % 3]).join(' ') + '\n';
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const inputDirectory = process.env.MAKEFUN_INPUT_DIR ?? '/input';
+  const outputDirectory = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+  const tables = makeTables();
+  for (let index = 1; index <= 10; index++) {
+    const id = 'i' + String(index).padStart(3, '0');
+    const cube = decode(readFileSync(join(inputDirectory, id, 'cube.txt'), 'utf8'));
+    const solution = solve(cube, tables);
+    mkdirSync(join(outputDirectory, id), { recursive: true });
+    writeFileSync(join(outputDirectory, id, 'solution.txt'), moveText(solution));
+  }
 }
