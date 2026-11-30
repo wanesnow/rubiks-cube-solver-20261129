@@ -5,6 +5,9 @@ scrambled 3x3x3 cubes. It derives its cubie moves from three-dimensional sticker
 geometry and generates its coordinate transitions and breadth-first pattern
 databases locally. A two-phase iterative-depth search retains the shortest
 solution found under a fixed move-attempt budget, without using the clock.
+It searches three axis choices and the inverse state, sharing incumbents between
+the six searches. Seven independently generated pair databases prune orientations,
+slice placement and phase-two permutations.
 
 Run `node main.ts` with input at `/input/<id>/cube.txt`; solutions are written to
 `/output/<id>/solution.txt`. For local testing only, `MAKEFUN_INPUT_DIR` and
