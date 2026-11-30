@@ -8,6 +8,10 @@ solution found under a fixed move-attempt budget, without using the clock.
 It searches three axis choices and the inverse state, sharing incumbents between
 the six searches. Seven independently generated pair databases prune orientations,
 slice placement and phase-two permutations.
+An exact joint orientation/slice neighborhood uses sixteen geometric symmetries,
+168 twist orbits and packed four-bit distances through depth eight. These tables
+are generated at startup, not downloaded or bundled. Endpoint caps and balanced
+depth allocations prevent one difficult phase-two endpoint exhausting the search.
 
 Run `node main.ts` with input at `/input/<id>/cube.txt`; solutions are written to
 `/output/<id>/solution.txt`. For local testing only, `MAKEFUN_INPUT_DIR` and
