@@ -87,6 +87,7 @@ export function buildDenseNeighborhood(firstMoves, secondMoves, thirdMoves, symm
     count,
     histogram,
     byteLength: distances.byteLength,
+    packedDistances: distances,
     getCoordinates(twist, flip, slice) {
       const index = canonical(twist, flip, slice);
       const depth = (distances[index >>> 1] >>> ((index & 1) * 4)) & 15;

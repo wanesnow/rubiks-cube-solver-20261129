@@ -13,7 +13,33 @@ An exact joint orientation/slice neighborhood uses sixteen geometric symmetries,
 are generated at startup, not downloaded or bundled. Endpoint caps and balanced
 depth allocations prevent one difficult phase-two endpoint exhausting the search.
 After the six searches, up to 48 side-quarter premove variants seek shorter paths
-from both ends, with a fixed 250,000-attempt budget for each variant.
+from both ends, followed by 192 two-quarter variants on perpendicular side axes.
+The fixed budgets are 16,000,000 attempts per base frame, 1,000,000 per one-quarter
+variant and 25,000 per two-quarter variant. Premove composition preserves the
+cube-group identity; no practice cube or scramble is embedded in the solver.
+Orientation pair databases are generated on symmetry quotients and expanded to
+direct lookup arrays. A corner-only lower bound rejects hopeless endpoints before
+reconstructing their full cubie state, and child bounds avoid duplicate checks.
+The exact lookup is unnecessary through residual depth two: an exhaustive check
+of the generated pair bounds admits exactly 1, 5 and 55 joint coordinate states,
+all of which lie inside that exact neighborhood.
+
+`solver.c` is the original freestanding C implementation of the same two-phase
+search and exact-neighborhood BFS. Its compiled `solver.wasm` has no imports and
+runs through Node's built-in WebAssembly API. The large neighborhood is generated
+directly in WebAssembly memory, not duplicated in JavaScript or shipped as data.
+`main.ts` retains the reference JavaScript search and owns geometry, table setup,
+coordinate frames, incumbent sharing, premove composition and input/output.
+The development compiler is WASI SDK 34; it is not needed when the entry runs.
+
+To rebuild with that SDK's `clang`:
+
+```sh
+clang --target=wasm32 -O3 -nostdlib -fno-builtin solver.c -o solver.wasm \
+  -Wl,--no-entry,--strip-all,--initial-memory=134217728,--max-memory=268435456,--export-memory \
+  -Wl,--export=configure,--export=solve_cube,--export=solution_ptr,--export=stats_nodes \
+  -Wl,--export=build_exact,--export=exact_histogram_ptr,--export=phase_one_bound,--export=__heap_base
+```
 
 Run `node main.ts` with input at `/input/<id>/cube.txt`; solutions are written to
 `/output/<id>/solution.txt`. For local testing only, `MAKEFUN_INPUT_DIR` and

@@ -66,9 +66,13 @@ export function makePhaseOneSymmetry(cornerPositions, edgePositions, masks, mask
   const representatives = Uint16Array.from([...new Set(leastTwist)].sort((left, right) => left - right));
   const classOf = new Uint16Array(2187);
   for (let twist = 0; twist < 2187; twist++) classOf[twist] = representatives.indexOf(leastTwist[twist]);
+  const choiceOffsets = new Uint16Array(2188);
+  for (let twist = 0; twist < 2187; twist++) choiceOffsets[twist + 1] = choiceOffsets[twist] + choices[twist].length;
+  const choiceValues = Uint8Array.from(choices.flat());
   return {
     transforms,
     representatives,
+    classOf, flipMap, sliceMap, flipCorrection, choiceOffsets, choiceValues,
     denseSize: representatives.length * 2048 * 495,
     coordinates(twist, flip, slice, symmetry) {
       return [twistMap[twist * 16 + symmetry], flipMap[flip * 16 + symmetry] ^ flipCorrection[slice * 16 + symmetry], sliceMap[slice * 16 + symmetry]];

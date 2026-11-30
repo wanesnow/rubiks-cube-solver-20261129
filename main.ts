@@ -3,6 +3,8 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildNeighborhood, buildDenseNeighborhood } from './neighborhood.mjs';
 import { makePhaseOneSymmetry } from './symmetry.mjs';
+import { makeOrientationPairBuilder } from './pairbounds.mjs';
+import { createNativeSolver } from './native.mjs';
 
 const faceNames = 'URFDLB';
 const normals = [[0, 1, 0], [1, 0, 0], [0, 0, 1], [0, -1, 0], [-1, 0, 0], [0, 0, -1]];
@@ -196,7 +198,7 @@ const allowed = Array.from({ length: 7 }, (_, previous) => Array.from({ length: 
 }));
 const allowedTwo = allowed.map(list => phaseTwoMoves.map((move, index) => list.includes(move) ? index : -1).filter(index => index >= 0));
 
-function distances(firstMoves, secondMoves, firstCount, secondCount, moveCount) {
+export function distances(firstMoves, secondMoves, firstCount, secondCount, moveCount) {
   const count = firstCount * secondCount;
   const result = new Uint8Array(count).fill(255);
   const queue = new Uint32Array(count);
@@ -217,6 +219,7 @@ function distances(firstMoves, secondMoves, firstCount, secondCount, moveCount) 
 }
 
 export function makeTables(options = {}) {
+  const distanceBuilder = options.distanceBuilder ?? makeOrientationPairBuilder(phaseOneSymmetry, distances);
   const twistMoves = new Uint16Array(2187 * 18);
   const flipMoves = new Uint16Array(2048 * 18);
   const sliceMoves = new Uint16Array(495 * 18);
@@ -298,19 +301,31 @@ export function makeTables(options = {}) {
   }
   const tables = {
     twistMoves, flipMoves, sliceMoves, cornerMoves, cornerTwoMoves, edgeMoves, middleMoves, permutationCombination,
-    twistSlice: distances(twistMoves, sliceMoves, 2187, 495, 18),
-    flipSlice: distances(flipMoves, sliceMoves, 2048, 495, 18),
-    twistFlip: distances(twistMoves, flipMoves, 2187, 2048, 18),
-    cornerMiddle: distances(cornerTwoMoves, middleMoves, 40320, 24, 10),
-    edgeMiddle: distances(edgeMoves, middleMoves, 40320, 24, 10),
-    cornerEdge: distances(cornerTwoMoves, edgeCombinationMoves, 40320, 70, 10),
-    edgeCorner: distances(edgeMoves, cornerCombinationMoves, 40320, 70, 10),
+    twistSlice: distanceBuilder(twistMoves, sliceMoves, 2187, 495, 18),
+    flipSlice: distanceBuilder(flipMoves, sliceMoves, 2048, 495, 18),
+    twistFlip: distanceBuilder(twistMoves, flipMoves, 2187, 2048, 18),
+    cornerMiddle: distanceBuilder(cornerTwoMoves, middleMoves, 40320, 24, 10),
+    edgeMiddle: distanceBuilder(edgeMoves, middleMoves, 40320, 24, 10),
+    cornerEdge: distanceBuilder(cornerTwoMoves, edgeCombinationMoves, 40320, 70, 10),
+    edgeCorner: distanceBuilder(edgeMoves, cornerCombinationMoves, 40320, 70, 10),
   };
+  const cornerMinimum = new Uint8Array(40320).fill(255);
+  for (let corner = 0; corner < 40320; corner++) {
+    for (let middle = 0; middle < 24; middle++) cornerMinimum[corner] = Math.min(cornerMinimum[corner], tables.cornerMiddle[corner * 24 + middle]);
+  }
+  tables.cornerMinimum = cornerMinimum;
   if (options.exactDepth !== 0) {
     tables.exactPhaseOne = options.exactStorage !== 'sparse'
       ? buildDenseNeighborhood(twistMoves, flipMoves, sliceMoves, phaseOneSymmetry, options.exactDepth ?? 8)
       : buildNeighborhood(twistMoves, flipMoves, sliceMoves, 2048, 495, 18, options.exactDepth ?? 8, { canonical: phaseOneSymmetry.canonical, capacityExponent: (options.exactDepth ?? 8) <= 7 ? 21 : 24 });
   }
+  return tables;
+}
+
+export function makeNativeTables(options = {}) {
+  const tables = makeTables({ ...options, exactDepth: 0 });
+  tables.exactPhaseOne = { maximumDepth: options.exactDepth ?? 8, byteLength: Math.ceil(phaseOneSymmetry.denseSize / 2) };
+  tables.nativeSolve = createNativeSolver(tables, phaseOneSymmetry, turns, phaseOneCoordinates, permutationIndex, new URL('./solver.wasm', import.meta.url));
   return tables;
 }
 
@@ -357,8 +372,6 @@ export function solve(cube, tables, budget = 3000000, incumbent = null, options 
   const initialBound = Math.max(twistSlice[twist * 495 + slice], flipSlice[flip * 495 + slice], twistFlip[twist * 2048 + flip], exactBound(twist, flip, slice));
 
   function searchTwo(corner, edge, middle, depth, previous, position) {
-    if (cornerMiddle[corner * 24 + middle] > depth || edgeMiddle[edge * 24 + middle] > depth) return false;
-    if (cornerEdge[corner * 70 + permutationCombination[edge]] > depth || edgeCorner[edge * 70 + permutationCombination[corner]] > depth) return false;
     if (depth === 0) {
       if (corner !== 0 || edge !== 0 || middle !== 0) return false;
       const answer = simplify(Array.from(path.subarray(0, position)));
@@ -383,19 +396,19 @@ export function solve(cube, tables, budget = 3000000, incumbent = null, options 
   }
   function finish(corner) {
     endpointRemaining = firstOnly ? Infinity : (options.endpointBudget ?? 12000);
+    const upper = Math.min(firstOnly ? 18 : (options.phaseTwoLimit ?? 12), best === null ? 18 : best.length - phaseOneDepth - 1);
+    if (tables.cornerMinimum[corner] > upper) return false;
     for (let position = 0; position < phaseOneDepth; position++) multiply(cubeStack[position], turns[path[position]], cubeStack[position + 1]);
     const endpoint = cubeStack[phaseOneDepth];
     const edge = permutationIndex(endpoint, 16, 8);
     const middle = permutationIndex(endpoint, 24, 4);
     const lower = Math.max(cornerMiddle[corner * 24 + middle], edgeMiddle[edge * 24 + middle], cornerEdge[corner * 70 + permutationCombination[edge]], edgeCorner[edge * 70 + permutationCombination[corner]]);
-    const upper = Math.min(firstOnly ? 18 : (options.phaseTwoLimit ?? 12), best === null ? 18 : best.length - phaseOneDepth - 1);
     for (let depth = lower; depth <= upper && remaining >= 0 && endpointRemaining >= 0; depth++) {
       if (searchTwo(corner, edge, middle, depth, 6, phaseOneDepth)) return firstOnly;
     }
     return false;
   }
   function searchOne(twist, flip, slice, corner, depth, previous, position) {
-    if (exactPhaseOne && depth <= exactPhaseOne.maximumDepth && exactBound(twist, flip, slice) > depth) return false;
     if (depth === 0) return twist === 0 && flip === 0 && slice === 0 && (position === 0 || !phaseTwoMoves.includes(path[position - 1])) ? finish(corner) : false;
     const twistOffset = twist * 18;
     const flipOffset = flip * 18;
@@ -409,6 +422,7 @@ export function solve(cube, tables, budget = 3000000, incumbent = null, options 
       const nextFlip = flipMoves[flipOffset + move];
       if (flipSlice[nextFlip * 495 + nextSlice] >= depth) continue;
       if (twistFlip[nextTwist * 2048 + nextFlip] >= depth) continue;
+      if (exactPhaseOne && depth <= exactPhaseOne.maximumDepth + 1 && exactBound(nextTwist, nextFlip, nextSlice) >= depth) continue;
       path[position] = move;
       if (searchOne(nextTwist, nextFlip, nextSlice, cornerMoves[cornerOffset + move], depth - 1, Math.floor(move / 3), position + 1)) return true;
     }
@@ -419,9 +433,10 @@ export function solve(cube, tables, budget = 3000000, incumbent = null, options 
   if (best.length <= 14) return best;
   firstOnly = false;
   const maximumDepth = options.phaseOneLimit ?? 12;
-  const perDepth = options.balanced === false ? budget : Math.floor(budget / (maximumDepth - initialBound + 1));
+  const minimumDepth = Math.max(initialBound, options.refinementMinimumDepth ?? initialBound);
+  const perDepth = options.balanced === false ? budget : Math.floor(budget / (maximumDepth - minimumDepth + 1));
   remaining = perDepth;
-  for (phaseOneDepth = initialBound; phaseOneDepth <= maximumDepth; phaseOneDepth++) {
+  for (phaseOneDepth = minimumDepth; phaseOneDepth <= maximumDepth; phaseOneDepth++) {
     if (options.balanced !== false) remaining = perDepth;
     if (remaining < 0) break;
     searchOne(twist, flip, slice, corners, phaseOneDepth, 6, 0);
@@ -430,13 +445,14 @@ export function solve(cube, tables, budget = 3000000, incumbent = null, options 
 }
 
 export function solveDiverse(cube, tables, budget = 4000000, options = {}) {
+  const solveProgram = options.solveProgram ?? tables.nativeSolve ?? solve;
   let best = null;
   for (let inverted = 0; inverted < 2; inverted++) {
     const source = inverted ? inverse(cube) : cube;
     for (let frame = 0; frame < 3; frame++) {
       const oriented = changeFrame(source, frame);
       const incumbent = best === null ? null : (inverted ? inverseMoves(best) : best).map(move => frames[frame].faces[Math.floor(move / 3)] * 3 + move % 3);
-      const candidate = solve(oriented, tables, budget, incumbent, options).map(move => frames[frame].inverseFaces[Math.floor(move / 3)] * 3 + move % 3);
+      const candidate = solveProgram(oriented, tables, budget, incumbent, options).map(move => frames[frame].inverseFaces[Math.floor(move / 3)] * 3 + move % 3);
       const answer = simplify(inverted ? inverseMoves(candidate) : candidate);
       if (best === null || answer.length < best.length) best = answer;
       if (best.length <= 14) return best;
@@ -446,6 +462,7 @@ export function solveDiverse(cube, tables, budget = 4000000, options = {}) {
 }
 
 export function solveWithPremoves(cube, tables, budget = 4000000, options = {}) {
+  const solveProgram = options.solveProgram ?? tables.nativeSolve ?? solve;
   let best = solveDiverse(cube, tables, budget, options);
   if (best.length <= 14) return best;
   const selected = [3, 5, 6, 8, 12, 14, 15, 17];
@@ -456,8 +473,26 @@ export function solveWithPremoves(cube, tables, budget = 4000000, options = {}) 
       for (const pre of selected) {
         const mapped = (inverted ? inverseMoves(best) : best).map(move => frames[frame].faces[Math.floor(move / 3)] * 3 + move % 3);
         const incumbent = simplify([...mapped, ...inverseMoves([pre])]);
-        const result = solve(multiply(turns[pre], oriented), tables, options.preBudget ?? 250000, incumbent, options);
+        const result = solveProgram(multiply(turns[pre], oriented), tables, options.preBudget ?? 250000, incumbent, options);
         const candidate = simplify([...result, pre]).map(move => frames[frame].inverseFaces[Math.floor(move / 3)] * 3 + move % 3);
+        const answer = simplify(inverted ? inverseMoves(candidate) : candidate);
+        if (answer.length < best.length) best = answer;
+        if (best.length <= 14) return best;
+      }
+    }
+  }
+  if (!(options.preTwoBudget > 0)) return best;
+  const pairs = selected.flatMap(first => selected.filter(second => Math.floor(first / 3) % 3 !== Math.floor(second / 3) % 3).map(second => [first, second]));
+  for (let inverted = 0; inverted < 2; inverted++) {
+    const source = inverted ? inverse(cube) : cube;
+    for (let frame = 0; frame < 3; frame++) {
+      const oriented = changeFrame(source, frame);
+      for (const pre of pairs) {
+        const mapped = (inverted ? inverseMoves(best) : best).map(move => frames[frame].faces[Math.floor(move / 3)] * 3 + move % 3);
+        const incumbent = simplify([...mapped, ...inverseMoves(pre)]);
+        const prefix = multiply(turns[pre[0]], turns[pre[1]]);
+        const result = solveProgram(multiply(prefix, oriented), tables, options.preTwoBudget, incumbent, options);
+        const candidate = simplify([...result, ...pre]).map(move => frames[frame].inverseFaces[Math.floor(move / 3)] * 3 + move % 3);
         const answer = simplify(inverted ? inverseMoves(candidate) : candidate);
         if (answer.length < best.length) best = answer;
         if (best.length <= 14) return best;
@@ -474,11 +509,11 @@ export function moveText(moves) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const inputDirectory = process.env.MAKEFUN_INPUT_DIR ?? '/input';
   const outputDirectory = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-  const tables = makeTables();
+  const tables = makeNativeTables();
   for (let index = 1; index <= 10; index++) {
     const id = 'i' + String(index).padStart(3, '0');
     const cube = decode(readFileSync(join(inputDirectory, id, 'cube.txt'), 'utf8'));
-    const solution = solveWithPremoves(cube, tables);
+    const solution = solveWithPremoves(cube, tables, 16000000, { preBudget: 1000000, preTwoBudget: 25000 });
     mkdirSync(join(outputDirectory, id), { recursive: true });
     writeFileSync(join(outputDirectory, id, 'solution.txt'), moveText(solution));
   }
