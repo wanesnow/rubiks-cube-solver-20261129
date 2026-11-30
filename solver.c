@@ -15,8 +15,10 @@ static const uint8_t *edge_middle;
 static const uint8_t *corner_edge;
 static const uint8_t *edge_corner;
 static const uint8_t *permutation_combination;
+static const uint16_t *inverse_permutation;
+static const uint8_t *inverse_combination;
 static const uint8_t *corner_minimum;
-static const uint8_t *exact_distances;
+static uint8_t *exact_distances;
 static const uint16_t *twist_class;
 static const uint16_t *flip_symmetry;
 static const uint16_t *slice_symmetry;
@@ -46,6 +48,8 @@ static uint32_t *exact_queue;
 static uint32_t exact_queue_capacity;
 static uint32_t exact_tail;
 static uint32_t exact_count;
+static uint32_t lazy_nine_count;
+static uint32_t lazy_ten_count;
 static const uint8_t phase_two_moves[10] = {0, 1, 2, 4, 7, 9, 10, 11, 13, 16};
 static const uint8_t phase_two_member[18] = {1, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0};
 
@@ -67,7 +71,7 @@ void configure(uint32_t address) {
   edge_corner = (const uint8_t *)(uintptr_t)metadata[13];
   permutation_combination = (const uint8_t *)(uintptr_t)metadata[14];
   corner_minimum = (const uint8_t *)(uintptr_t)metadata[15];
-  exact_distances = (const uint8_t *)(uintptr_t)metadata[16];
+  exact_distances = (uint8_t *)(uintptr_t)metadata[16];
   twist_class = (const uint16_t *)(uintptr_t)metadata[17];
   flip_symmetry = (const uint16_t *)(uintptr_t)metadata[18];
   slice_symmetry = (const uint16_t *)(uintptr_t)metadata[19];
@@ -76,6 +80,8 @@ void configure(uint32_t address) {
   choice_values = (const uint8_t *)(uintptr_t)metadata[22];
   turns = (const uint8_t *)(uintptr_t)metadata[23];
   exact_depth = metadata[24];
+  inverse_permutation = (const uint16_t *)(uintptr_t)metadata[25];
+  inverse_combination = (const uint8_t *)(uintptr_t)metadata[26];
   for (int32_t previous = 0; previous < 7; previous++) {
     allowed_one_count[previous] = 0;
     allowed_two_count[previous] = 0;
@@ -98,7 +104,7 @@ static int32_t minimum(int32_t first, int32_t second) {
   return first < second ? first : second;
 }
 
-static int32_t exact_bound(uint32_t twist, uint32_t flip, uint32_t slice) {
+static uint32_t exact_index(uint32_t twist, uint32_t flip, uint32_t slice) {
   uint32_t least = UINT32_MAX;
   uint32_t flip_offset = flip * 16;
   uint32_t slice_offset = slice * 16;
@@ -107,9 +113,36 @@ static int32_t exact_bound(uint32_t twist, uint32_t flip, uint32_t slice) {
     uint32_t coordinate = (uint32_t)(flip_symmetry[flip_offset + symmetry] ^ flip_correction[slice_offset + symmetry]) * 495 + slice_symmetry[slice_offset + symmetry];
     if (coordinate < least) least = coordinate;
   }
-  uint32_t index = (uint32_t)twist_class[twist] * 1013760 + least;
+  return (uint32_t)twist_class[twist] * 1013760 + least;
+}
+
+static int32_t exact_bound(uint32_t twist, uint32_t flip, uint32_t slice) {
+  uint32_t index = exact_index(twist, flip, slice);
   uint32_t depth = (exact_distances[index >> 1] >> ((index & 1) * 4)) & 15;
   return depth == 15 ? (int32_t)exact_depth + 1 : (int32_t)depth;
+}
+
+static int32_t lazy_bound(uint32_t twist, uint32_t flip, uint32_t slice) {
+  uint32_t index = exact_index(twist, flip, slice);
+  uint32_t shift = (index & 1) * 4;
+  uint32_t depth = (exact_distances[index >> 1] >> shift) & 15;
+  if (depth != 15) return (int32_t)depth;
+  if (exact_depth != 8) return (int32_t)exact_depth + 1;
+  depth = 10;
+  for (uint32_t move = 0; move < 18; move++) {
+    nodes_attempted++;
+    if (--remaining < 0) return 9;
+    uint32_t next_twist = twist_moves[twist * 18 + move];
+    uint32_t next_flip = flip_moves[flip * 18 + move];
+    uint32_t next_slice = slice_moves[slice * 18 + move];
+    if (exact_bound(next_twist, next_flip, next_slice) <= 8) {
+      depth = 9;
+      break;
+    }
+  }
+  exact_distances[index >> 1] = (uint8_t)((exact_distances[index >> 1] & ~(15U << shift)) | (depth << shift));
+  if (depth == 9) lazy_nine_count++; else lazy_ten_count++;
+  return (int32_t)depth;
 }
 
 __attribute__((noinline)) static uint32_t expand_exact_node(uint32_t index, uint32_t depth) {
@@ -251,6 +284,7 @@ static int32_t search_two(uint32_t corner, uint32_t edge, uint32_t middle, int32
     uint32_t next_edge = edge_moves[edge_offset + index];
     if (edge_middle[next_edge * 24 + next_middle] >= depth) continue;
     if (corner_edge[next_corner * 70 + permutation_combination[next_edge]] >= depth || edge_corner[next_edge * 70 + permutation_combination[next_corner]] >= depth) continue;
+    if (corner_edge[inverse_permutation[next_corner] * 70 + inverse_combination[next_edge]] >= depth || edge_corner[inverse_permutation[next_edge] * 70 + inverse_combination[next_corner]] >= depth) continue;
     path[position] = move;
     if (search_two(next_corner, next_edge, next_middle, depth - 1, face, position + 1)) return 1;
   }
@@ -268,6 +302,8 @@ static int32_t finish(uint32_t corner) {
   int32_t lower = maximum(corner_middle[corner * 24 + middle], edge_middle[edge * 24 + middle]);
   lower = maximum(lower, corner_edge[corner * 70 + permutation_combination[edge]]);
   lower = maximum(lower, edge_corner[edge * 70 + permutation_combination[corner]]);
+  lower = maximum(lower, corner_edge[inverse_permutation[corner] * 70 + inverse_combination[edge]]);
+  lower = maximum(lower, edge_corner[inverse_permutation[edge] * 70 + inverse_combination[corner]]);
   for (int32_t depth = lower; depth <= upper && remaining >= 0 && endpoint_remaining >= 0; depth++) {
     if (search_two(corner, edge, middle, depth, 6, phase_one_depth)) return first_only;
   }
@@ -291,6 +327,7 @@ static int32_t search_one(uint32_t twist, uint32_t flip, uint32_t slice, uint32_
     uint32_t next_flip = flip_moves[flip_offset + move];
     if (flip_slice[next_flip * 495 + next_slice] >= depth) continue;
     if (twist_flip[next_twist * 2048 + next_flip] >= depth) continue;
+    if (depth == 10 && lazy_bound(next_twist, next_flip, next_slice) >= depth) continue;
     if (depth > 3 && depth <= (int32_t)exact_depth + 1 && exact_bound(next_twist, next_flip, next_slice) >= depth) continue;
     uint32_t next_corner = corner_moves[corner_offset + move];
     path[position] = move;
@@ -335,4 +372,20 @@ uint32_t solution_ptr(void) {
 
 uint32_t stats_nodes(void) {
   return nodes_attempted;
+}
+
+int32_t phase_two_bound(uint32_t corner, uint32_t edge, uint32_t middle) {
+  int32_t bound = maximum(corner_middle[corner * 24 + middle], edge_middle[edge * 24 + middle]);
+  bound = maximum(bound, corner_edge[corner * 70 + permutation_combination[edge]]);
+  bound = maximum(bound, edge_corner[edge * 70 + permutation_combination[corner]]);
+  bound = maximum(bound, corner_edge[inverse_permutation[corner] * 70 + inverse_combination[edge]]);
+  return maximum(bound, edge_corner[inverse_permutation[edge] * 70 + inverse_combination[corner]]);
+}
+
+uint32_t lazy_nine_states(void) {
+  return lazy_nine_count;
+}
+
+uint32_t lazy_ten_states(void) {
+  return lazy_ten_count;
 }

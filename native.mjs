@@ -12,10 +12,10 @@ export function createNativeSolver(tables, symmetry, turns, coordinatesOf, permu
     if (address > memory.buffer.byteLength) memory.grow(Math.ceil((address - memory.buffer.byteLength) / 65536));
     return start;
   };
-  const metadataAddress = allocate(100);
+  const metadataAddress = allocate(108);
   const cubeAddress = allocate(40);
   const incumbentAddress = allocate(40);
-  const metadata = new Uint32Array(25);
+  const metadata = new Uint32Array(27);
   const arrays = [
     tables.twistMoves, tables.flipMoves, tables.sliceMoves, tables.cornerMoves, tables.cornerTwoMoves,
     tables.edgeMoves, tables.middleMoves, tables.twistSlice, tables.flipSlice, tables.twistFlip,
@@ -23,8 +23,10 @@ export function createNativeSolver(tables, symmetry, turns, coordinatesOf, permu
     tables.permutationCombination, tables.cornerMinimum, tables.exactPhaseOne.packedDistances,
     symmetry.classOf, symmetry.flipMap, symmetry.sliceMap, symmetry.flipCorrection,
     symmetry.choiceOffsets, symmetry.choiceValues, Uint8Array.from(turns.flatMap(turn => [...turn])),
+    null, tables.inversePermutation, tables.inverseCombination,
   ];
   for (let index = 0; index < arrays.length; index++) {
+    if (index === 24) continue;
     const array = arrays[index];
     if (array === undefined && index === 16) {
       metadata[index] = allocate(Math.ceil(symmetry.denseSize / 2));
@@ -34,7 +36,7 @@ export function createNativeSolver(tables, symmetry, turns, coordinatesOf, permu
     new Uint8Array(memory.buffer, metadata[index], array.byteLength).set(new Uint8Array(array.buffer, array.byteOffset, array.byteLength));
   }
   metadata[24] = tables.exactPhaseOne.maximumDepth;
-  new Uint32Array(memory.buffer, metadataAddress, 25).set(metadata);
+  new Uint32Array(memory.buffer, metadataAddress, 27).set(metadata);
   native.configure(metadataAddress);
   if (!tables.exactPhaseOne.packedDistances) {
     const representativeAddress = allocate(symmetry.representatives.byteLength);
@@ -58,7 +60,8 @@ export function createNativeSolver(tables, symmetry, turns, coordinatesOf, permu
     if (length < 0) throw new Error('No two-phase solution');
     return Array.from(new Uint8Array(memory.buffer, native.solution_ptr(), length));
   };
-  solve.stats = () => ({ nodes: native.stats_nodes(), memoryBytes: memory.buffer.byteLength, tableBytes: address - native.__heap_base.value });
+  solve.stats = () => ({ nodes: native.stats_nodes(), memoryBytes: memory.buffer.byteLength, tableBytes: address - native.__heap_base.value, lazyNineStates: native.lazy_nine_states(), lazyTenStates: native.lazy_ten_states() });
   solve.bound = cube => native.phase_one_bound(...coordinatesOf(cube));
+  solve.boundTwo = (corner, edge, middle) => native.phase_two_bound(corner, edge, middle);
   return solve;
 }

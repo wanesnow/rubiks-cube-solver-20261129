@@ -250,6 +250,7 @@ export function makeTables(options = {}) {
     }
   }
   const permutationCombination = new Uint8Array(40320);
+  const inversePermutation = new Uint16Array(40320);
   const target = new Uint8Array(40);
   for (let index = 0; index < 2187; index++) {
     const cube = identity.slice();
@@ -276,6 +277,9 @@ export function makeTables(options = {}) {
   }
   for (let index = 0; index < 40320; index++) {
     const permutation = permutationOf(index, 8);
+    const inverted = new Uint8Array(8);
+    for (let position = 0; position < 8; position++) inverted[permutation[position]] = position;
+    inversePermutation[index] = permutationIndex(inverted);
     let mask = 0;
     for (let position = 0; position < 8; position++) if (permutation[position] < 4) mask |= 1 << position;
     permutationCombination[index] = combinationIndex[mask];
@@ -289,6 +293,7 @@ export function makeTables(options = {}) {
       edgeMoves[index * 10 + move] = permutationIndex(moved);
     }
   }
+  const inverseCombination = Uint8Array.from(inversePermutation, index => permutationCombination[index]);
   const cornerTwoMoves = new Uint16Array(40320 * 10);
   for (let index = 0; index < 40320; index++) for (let move = 0; move < 10; move++) cornerTwoMoves[index * 10 + move] = cornerMoves[index * 18 + phaseTwoMoves[move]];
   for (let index = 0; index < 24; index++) {
@@ -300,7 +305,7 @@ export function makeTables(options = {}) {
     }
   }
   const tables = {
-    twistMoves, flipMoves, sliceMoves, cornerMoves, cornerTwoMoves, edgeMoves, middleMoves, permutationCombination,
+    twistMoves, flipMoves, sliceMoves, cornerMoves, cornerTwoMoves, edgeMoves, middleMoves, permutationCombination, inversePermutation, inverseCombination,
     twistSlice: distanceBuilder(twistMoves, sliceMoves, 2187, 495, 18),
     flipSlice: distanceBuilder(flipMoves, sliceMoves, 2048, 495, 18),
     twistFlip: distanceBuilder(twistMoves, flipMoves, 2187, 2048, 18),
@@ -461,6 +466,8 @@ export function solveDiverse(cube, tables, budget = 4000000, options = {}) {
   return best;
 }
 
+let triplePrefixes = null;
+
 export function solveWithPremoves(cube, tables, budget = 4000000, options = {}) {
   const solveProgram = options.solveProgram ?? tables.nativeSolve ?? solve;
   let best = solveDiverse(cube, tables, budget, options);
@@ -499,6 +506,58 @@ export function solveWithPremoves(cube, tables, budget = 4000000, options = {}) 
       }
     }
   }
+  if (!(options.preExtraBudget > 0)) return best;
+  const extraPairs = selected.flatMap(first => turns.map((unused, second) => [first, second]).filter(([, second]) => {
+    const firstFace = Math.floor(first / 3);
+    const secondFace = Math.floor(second / 3);
+    if (firstFace === secondFace) return false;
+    if (firstFace % 3 === secondFace % 3 && (second % 3 === 1 || firstFace > secondFace)) return false;
+    return !pairs.some(pair => pair[0] === first && pair[1] === second);
+  }));
+  for (let inverted = 0; inverted < 2; inverted++) {
+    const source = inverted ? inverse(cube) : cube;
+    for (let frame = 0; frame < 3; frame++) {
+      const oriented = changeFrame(source, frame);
+      for (const pre of extraPairs) {
+        const mapped = (inverted ? inverseMoves(best) : best).map(move => frames[frame].faces[Math.floor(move / 3)] * 3 + move % 3);
+        const incumbent = simplify([...mapped, ...inverseMoves(pre)]);
+        const prefix = multiply(turns[pre[0]], turns[pre[1]]);
+        const result = solveProgram(multiply(prefix, oriented), tables, options.preExtraBudget, incumbent, options);
+        const candidate = simplify([...result, ...pre]).map(move => frames[frame].inverseFaces[Math.floor(move / 3)] * 3 + move % 3);
+        const answer = simplify(inverted ? inverseMoves(candidate) : candidate);
+        if (answer.length < best.length) best = answer;
+        if (best.length <= 14) return best;
+      }
+    }
+  }
+  if (!(options.preThreeBudget > 0)) return best;
+  triplePrefixes ??= [...pairs, ...extraPairs].flatMap(pair => turns.map((unused, third) => [...pair, third])).filter(pre => {
+    const canonical = simplify(pre);
+    return canonical.length === 3 && canonical.every((move, index) => move === pre[index]);
+  }).map(pre => ({ pre, prefix: multiply(multiply(turns[pre[0]], turns[pre[1]]), turns[pre[2]]) }));
+  for (let inverted = 0; inverted < 2; inverted++) {
+    const source = inverted ? inverse(cube) : cube;
+    for (let frame = 0; frame < 3; frame++) {
+      const oriented = changeFrame(source, frame);
+      const candidates = triplePrefixes.map(({ pre, prefix }, index) => {
+        const state = multiply(prefix, oriented);
+        const [twist, flip, slice] = phaseOneCoordinates(state);
+        const exact = tables.exactPhaseOne;
+        const bound = tables.nativeSolve ? tables.nativeSolve.bound(state) : Math.max(tables.twistSlice[twist * 495 + slice], tables.flipSlice[flip * 495 + slice], tables.twistFlip[twist * 2048 + flip], exact?.getCoordinates?.(twist, flip, slice) ?? exact?.get((twist * 2048 + flip) * 495 + slice) ?? 0);
+        return { pre, state, index, bound };
+      });
+      candidates.sort((left, right) => left.bound - right.bound || left.index - right.index);
+      for (const { pre, state } of candidates.slice(0, options.preThreeLimit ?? 32)) {
+        const mapped = (inverted ? inverseMoves(best) : best).map(move => frames[frame].faces[Math.floor(move / 3)] * 3 + move % 3);
+        const incumbent = simplify([...mapped, ...inverseMoves(pre)]);
+        const result = solveProgram(state, tables, options.preThreeBudget, incumbent, options);
+        const candidate = simplify([...result, ...pre]).map(move => frames[frame].inverseFaces[Math.floor(move / 3)] * 3 + move % 3);
+        const answer = simplify(inverted ? inverseMoves(candidate) : candidate);
+        if (answer.length < best.length) best = answer;
+        if (best.length <= 14) return best;
+      }
+    }
+  }
   return best;
 }
 
@@ -513,7 +572,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   for (let index = 1; index <= 10; index++) {
     const id = 'i' + String(index).padStart(3, '0');
     const cube = decode(readFileSync(join(inputDirectory, id, 'cube.txt'), 'utf8'));
-    const solution = solveWithPremoves(cube, tables, 16000000, { preBudget: 1000000, preTwoBudget: 25000 });
+    const solution = solveWithPremoves(cube, tables, 16000000, { preBudget: 1000000, preTwoBudget: 25000, preExtraBudget: 25000, preThreeBudget: 50000, preThreeLimit: 32 });
     mkdirSync(join(outputDirectory, id), { recursive: true });
     writeFileSync(join(outputDirectory, id, 'solution.txt'), moveText(solution));
   }

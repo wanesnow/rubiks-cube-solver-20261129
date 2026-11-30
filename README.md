@@ -14,8 +14,13 @@ are generated at startup, not downloaded or bundled. Endpoint caps and balanced
 depth allocations prevent one difficult phase-two endpoint exhausting the search.
 After the six searches, up to 48 side-quarter premove variants seek shorter paths
 from both ends, followed by 192 two-quarter variants on perpendicular side axes.
+Another 432 canonical two-premove variants include opposite quarters and other
+second turns. From 1,392 canonical three-premove prefixes per frame, a stable
+phase-one-bound ranking selects up to 32 searches per frame. All refinements
+preserve the best solution from the earlier stages.
 The fixed budgets are 16,000,000 attempts per base frame, 1,000,000 per one-quarter
-variant and 25,000 per two-quarter variant. Premove composition preserves the
+variant, 25,000 per two-premove variant and 50,000 per selected three-premove
+variant. Premove composition preserves the
 cube-group identity; no practice cube or scramble is embedded in the solver.
 Orientation pair databases are generated on symmetry quotients and expanded to
 direct lookup arrays. A corner-only lower bound rejects hopeless endpoints before
@@ -23,6 +28,12 @@ reconstructing their full cubie state, and child bounds avoid duplicate checks.
 The exact lookup is unnecessary through residual depth two: an exhaustive check
 of the generated pair bounds admits exactly 1, 5 and 55 joint coordinate states,
 all of which lie inside that exact neighborhood.
+Phase-two bounds also evaluate inverse permutations using generated inverse
+coordinate maps. At residual depth nine, a missing joint-neighborhood cell is
+examined one move further and cached as exact distance nine or an admissible
+lower bound ten. Every examined transition is charged to the same fixed work
+budget. This extends the existing packed table without allocating another large
+database or generating the complete depth-nine neighborhood at startup.
 
 `solver.c` is the original freestanding C implementation of the same two-phase
 search and exact-neighborhood BFS. Its compiled `solver.wasm` has no imports and
@@ -38,7 +49,8 @@ To rebuild with that SDK's `clang`:
 clang --target=wasm32 -O3 -nostdlib -fno-builtin solver.c -o solver.wasm \
   -Wl,--no-entry,--strip-all,--initial-memory=134217728,--max-memory=268435456,--export-memory \
   -Wl,--export=configure,--export=solve_cube,--export=solution_ptr,--export=stats_nodes \
-  -Wl,--export=build_exact,--export=exact_histogram_ptr,--export=phase_one_bound,--export=__heap_base
+  -Wl,--export=build_exact,--export=exact_histogram_ptr,--export=phase_one_bound,--export=phase_two_bound \
+  -Wl,--export=lazy_nine_states,--export=lazy_ten_states,--export=__heap_base
 ```
 
 Run `node main.ts` with input at `/input/<id>/cube.txt`; solutions are written to
