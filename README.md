@@ -12,6 +12,8 @@ An exact joint orientation/slice neighborhood uses sixteen geometric symmetries,
 168 twist orbits and packed four-bit distances through depth eight. These tables
 are generated at startup, not downloaded or bundled. Endpoint caps and balanced
 depth allocations prevent one difficult phase-two endpoint exhausting the search.
+After the six searches, up to 48 side-quarter premove variants seek shorter paths
+from both ends, with a fixed 250,000-attempt budget for each variant.
 
 Run `node main.ts` with input at `/input/<id>/cube.txt`; solutions are written to
 `/output/<id>/solution.txt`. For local testing only, `MAKEFUN_INPUT_DIR` and

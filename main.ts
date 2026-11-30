@@ -192,7 +192,7 @@ export const phaseOneSymmetry = makePhaseOneSymmetry(cornerPositions, edgePositi
 const phaseTwoMoves = [0, 1, 2, 4, 7, 9, 10, 11, 13, 16];
 const allowed = Array.from({ length: 7 }, (_, previous) => Array.from({ length: 18 }, (_, move) => move).filter(move => {
   const face = Math.floor(move / 3);
-  return face !== previous && face !== previous - 3;
+  return previous === 6 || (face !== previous && face !== previous - 3);
 }));
 const allowedTwo = allowed.map(list => phaseTwoMoves.map((move, index) => list.includes(move) ? index : -1).filter(index => index >= 0));
 
@@ -445,6 +445,28 @@ export function solveDiverse(cube, tables, budget = 4000000, options = {}) {
   return best;
 }
 
+export function solveWithPremoves(cube, tables, budget = 4000000, options = {}) {
+  let best = solveDiverse(cube, tables, budget, options);
+  if (best.length <= 14) return best;
+  const selected = [3, 5, 6, 8, 12, 14, 15, 17];
+  for (let inverted = 0; inverted < 2; inverted++) {
+    const source = inverted ? inverse(cube) : cube;
+    for (let frame = 0; frame < 3; frame++) {
+      const oriented = changeFrame(source, frame);
+      for (const pre of selected) {
+        const mapped = (inverted ? inverseMoves(best) : best).map(move => frames[frame].faces[Math.floor(move / 3)] * 3 + move % 3);
+        const incumbent = simplify([...mapped, ...inverseMoves([pre])]);
+        const result = solve(multiply(turns[pre], oriented), tables, options.preBudget ?? 250000, incumbent, options);
+        const candidate = simplify([...result, pre]).map(move => frames[frame].inverseFaces[Math.floor(move / 3)] * 3 + move % 3);
+        const answer = simplify(inverted ? inverseMoves(candidate) : candidate);
+        if (answer.length < best.length) best = answer;
+        if (best.length <= 14) return best;
+      }
+    }
+  }
+  return best;
+}
+
 export function moveText(moves) {
   return moves.map(move => faceNames[Math.floor(move / 3)] + ['', '2', "'"][move % 3]).join(' ') + '\n';
 }
@@ -456,7 +478,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   for (let index = 1; index <= 10; index++) {
     const id = 'i' + String(index).padStart(3, '0');
     const cube = decode(readFileSync(join(inputDirectory, id, 'cube.txt'), 'utf8'));
-    const solution = solveDiverse(cube, tables);
+    const solution = solveWithPremoves(cube, tables);
     mkdirSync(join(outputDirectory, id), { recursive: true });
     writeFileSync(join(outputDirectory, id, 'solution.txt'), moveText(solution));
   }
