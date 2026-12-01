@@ -102,6 +102,12 @@ A strict improvement permits continued search inside the same remaining cap;
 equal-length and longer answers are rejected. The original native kernel is
 unchanged, and older kernels without anytime support retain the earlier path.
 
+A further fixed 20,000,000-attempt pass ranks side-quarter premoves by their
+admissible phase-one bound and the current solution length. It searches phase one
+at depth thirteen with at most 500,000 attempts per variant and continues after
+strict improvements. It preserves all earlier answers, using exact cube-group
+composition in both directions and all three axis frames.
+
 `solver.c` is the original freestanding C implementation of the same two-phase
 search and exact-neighborhood BFS. Its compiled `solver.wasm` has no imports and
 runs through Node's built-in WebAssembly API. The large neighborhood is generated
