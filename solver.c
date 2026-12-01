@@ -309,6 +309,7 @@ static int32_t finish(uint32_t corner) {
 }
 
 static int32_t search_one(uint32_t twist, uint32_t flip, uint32_t slice, uint32_t corner, int32_t depth, int32_t previous, int32_t position) {
+  if (depth > 0 && depth < 5 && (twist | flip | slice) == 0) return 0;
   if (depth == 0) return twist == 0 && flip == 0 && slice == 0 && (position == 0 || !phase_two_member[path[position - 1]]) ? finish(corner) : 0;
   uint32_t twist_offset = twist * 18;
   uint32_t flip_offset = flip * 18;

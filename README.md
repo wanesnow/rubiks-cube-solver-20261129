@@ -18,9 +18,12 @@ Another 432 canonical two-premove variants include opposite quarters and other
 second turns. From 1,392 canonical three-premove prefixes per frame, a stable
 phase-one-bound ranking selects up to 32 searches per frame. All refinements
 preserve the best solution from the earlier stages.
-The fixed budgets are 16,000,000 attempts per base frame, 500,000 per one-quarter
+The fixed caps are 16,000,000 attempts per base frame, 250,000 per one-quarter
 variant, 25,000 per two-premove variant and 50,000 per selected three-premove
-variant. Premove composition preserves the
+variant. Premove search uses one quarter of its cap when the actual current answer
+has at most sixteen moves, half for seventeen, and the full cap for longer answers.
+This uses the normalized original answer length, not an estimate from a transformed
+incumbent that can cancel with its premove. Premove composition preserves the
 cube-group identity; no practice cube or scramble is embedded in the solver.
 Orientation pair databases are generated on symmetry quotients and expanded to
 direct lookup arrays. A corner-only lower bound rejects hopeless endpoints before
@@ -28,6 +31,11 @@ reconstructing their full cubie state, and child bounds avoid duplicate checks.
 The exact lookup is unnecessary through residual depth two: an exhaustive check
 of the generated pair bounds admits exactly 1, 5 and 55 joint coordinate states,
 all of which lie inside that exact neighborhood.
+An exhaustive enumeration of canonical move words finds no return to the phase-two
+subgroup ending outside its move set in one through four moves; 128 such words
+exist at length five. Accordingly, phase-one continuations from the subgroup with
+only one through four moves left are empty and rejected. Longer returns remain
+eligible; this does not impose the incomplete first-subgroup-hit restriction.
 Phase-two bounds also evaluate inverse permutations using generated inverse
 coordinate maps. At residual depth nine, a missing joint-neighborhood cell is
 examined one move further and cached as exact distance nine or an admissible
