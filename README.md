@@ -36,7 +36,7 @@ budget. This extends the existing packed table without allocating another large
 database or generating the complete depth-nine neighborhood at startup.
 
 A second whole-set pass explores phase-one depth thirteen in all six frames,
-with 2,000,000 additional move attempts per frame. It starts only after the first
+with 4,000,000 additional move attempts per frame. It starts only after the first
 pass has solved every cube, so its cache accesses cannot change the earlier
 searches. These deeper searches read the existing exact/admissible cache bounds
 without generating more one-ply lookahead probes. Every earlier answer is retained
