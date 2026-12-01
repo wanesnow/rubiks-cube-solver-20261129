@@ -2,8 +2,9 @@
 
 An original, dependency-free Node 22 solver (`main.ts` at the repo root) for ten
 scrambled 3x3x3 cubes. It derives its cubie moves from three-dimensional sticker
-geometry and generates its coordinate transitions and breadth-first pattern
-databases locally. A two-phase iterative-depth search retains the shortest
+geometry and generates its coordinate transitions and phase-specific breadth-first
+pattern databases locally. An additional compact corner-goal database is bundled
+from this solver's own complete breadth-first generation. A two-phase iterative-depth search retains the shortest
 solution found under a fixed move-attempt budget, without using the clock.
 It searches three axis choices and the inverse state, sharing incumbents between
 the six searches. Seven independently generated pair databases prune orientations,
@@ -54,15 +55,30 @@ cannot change the earlier searches. These deeper searches read the existing
 exact/admissible cache bounds without generating more one-ply lookahead probes.
 Every earlier answer is retained unless a strictly shorter solving sequence is
 found. During these deeper native searches, an additional admissible goal bound
-projects the positions and orientations of six corner pieces. Its 8P6 x 3^6
-space has 14,696,640 states. A complete breadth-first search through depth seven
-assigns 5,652,668 exact distances; other states carry the lower bound eight.
-The temporary queue has 1,500,000 slots. A generated three-position orientation
-lookup makes each projection cheap, without reconstructing the full cubie state.
+uses all eight corner permutations and orientations. Sixteen geometric symmetries
+reduce it to 2,768 permutation classes and 2,187 twists, with 5,522,520 canonical
+states and diameter eleven. Its complete breadth-first database is generated from
+this solver's own moves, not obtained from an external solver or lookup table.
+
+The bundled `corners.br` is 895,549 bytes. It stores exact distances modulo three
+in two bits per cell, with each row padded to 2,188 cells and its three symbols
+ranked by frequency before Brotli compression. Filled symmetry-equivalent cells
+allow a single representative transform per permutation. Node's standard-library
+Brotli decoder loads it, while the native constructor rebuilds the permutation
+representatives and twist conjugations from this solver's own sticker geometry.
+The root's exact distance is recovered by following strictly descending residues
+to the solved corner state. Across one face move, exact distance changes only by
+minus one, zero or plus one; the child residue therefore identifies that change
+uniquely. Deep search propagates these exact distances rather than reconstructing
+a cubie state or running a breadth-first corner generation at startup.
+
 The bound rejects a child only when no raw solution shorter than the incumbent
 can remain. It is not a phase-one subgroup distance and is not applied to the
-initial, base-frame or premove searches. Every table is generated from this
-solver's own move definitions; no cube-specific answers or external tables ship.
+initial, base-frame or premove searches. All tables come from this implementation;
+no cube-specific answers or practice scrambles ship. Development verification
+checks all 6,053,616 filled cells, 108,965,088 neighbor transitions, descending
+root recovery, and physical sticker conjugations. The decoded packed payload's
+SHA-256 is a58c3278af940fadcb41563a9cfd0d56ee051628bd0bd73c6924bbf6739018fa.
 Attempt counts are derived from remaining-work balances at depth boundaries
 rather than maintained with a second store in every search transition.
 
@@ -70,8 +86,8 @@ rather than maintained with a second store in every search transition.
 search and exact-neighborhood BFS. Its compiled `solver.wasm` has no imports and
 runs through Node's built-in WebAssembly API. The large neighborhood is generated
 directly in WebAssembly memory, not duplicated in JavaScript or shipped as data.
-`cornergoal.mjs` builds the projected goal transitions, using generated inverse
-move destinations and a temporary partial-permutation rank lookup.
+The compact precomputed corner-only table remains inside the one-MiB entry cap;
+all larger phase-one and phase-two databases are generated at startup.
 `main.ts` retains the base reference JavaScript search and owns geometry, table setup,
 coordinate frames, incumbent sharing, premove composition and input/output.
 The development compiler is WASI SDK 34; it is not needed when the entry runs.
@@ -87,7 +103,7 @@ clang solver.c -O3 -nostdlib -o solver.wasm \
 Run `node main.ts` with input at `/input/<id>/cube.txt`; solutions are written to
 `/output/<id>/solution.txt`. For local testing only, `MAKEFUN_INPUT_DIR` and
 `MAKEFUN_OUTPUT_DIR` replace those mount paths. No package installation, network,
-external solver or pre-existing lookup table is needed.
+external solver or external lookup-table installation is needed.
 
 Built for the make.fun bounty "Build the best Rubik's Cube solver, 29 November 2026":
 https://make.fun
