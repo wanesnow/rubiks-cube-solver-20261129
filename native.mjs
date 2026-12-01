@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { makeCornerGoalTables } from './cornergoal.mjs';
 
 export function createNativeSolver(tables, symmetry, turns, coordinatesOf, permutationIndex, binary) {
   const module = new WebAssembly.Module(readFileSync(binary));
@@ -49,6 +50,33 @@ export function createNativeSolver(tables, symmetry, turns, coordinatesOf, permu
     tables.exactPhaseOne.histogram = Uint32Array.from(new Uint32Array(memory.buffer, native.exact_histogram_ptr(), tables.exactPhaseOne.maximumDepth + 1));
     tables.exactPhaseOne.packedDistances = new Uint8Array(memory.buffer, metadata[16], Math.ceil(symmetry.denseSize / 2));
   }
+  if (typeof native.configure_six === 'function') {
+    const goal = makeCornerGoalTables(turns);
+    const goalMetadataAddress = allocate(32);
+    const goalMetadata = new Uint32Array(8);
+    const goalArrays = [goal.positionMoves, goal.orientationDeltas, goal.orientationAdd, goal.cornerRanks, goal.packedPositions, goal.packedTwists];
+    for (let index = 0; index < goalArrays.length; index++) {
+      const array = goalArrays[index];
+      goalMetadata[index] = allocate(array.byteLength);
+      new Uint8Array(memory.buffer, goalMetadata[index], array.byteLength).set(new Uint8Array(array.buffer, array.byteOffset, array.byteLength));
+    }
+    const goalSize = 14696640;
+    goalMetadata[6] = allocate(goalSize);
+    const goalQueueAddress = allocate(1500000 * 4);
+    goalMetadata[7] = allocate(512 * 2187);
+    new Uint32Array(memory.buffer, goalMetadataAddress, 8).set(goalMetadata);
+    native.configure_six(goalMetadataAddress, 1);
+    native.build_six_triple_orientations();
+    const exactCount = native.build_six_corners(goalQueueAddress);
+    if (exactCount !== 5652668) throw new Error('Unexpected corner-goal neighborhood');
+    goal.exactCount = exactCount;
+    goal.maximumBound = 8;
+    goal.histogram = Uint32Array.from(new Uint32Array(memory.buffer, native.six_histogram_ptr(), 9));
+    goal.distances = new Uint8Array(memory.buffer, goalMetadata[6], goalSize);
+    goal.get = (corner, twist) => native.six_corner_bound(corner, twist);
+    tables.cornerGoal = goal;
+    tables.exactPhaseOne.packedDistances = new Uint8Array(memory.buffer, metadata[16], Math.ceil(symmetry.denseSize / 2));
+  }
   const solve = (cube, unusedTables, budget = 3000000, incumbent = null, options = {}) => {
     new Uint8Array(memory.buffer, cubeAddress, 40).set(cube);
     if (incumbent !== null) new Uint8Array(memory.buffer, incumbentAddress, incumbent.length).set(incumbent);
@@ -60,7 +88,7 @@ export function createNativeSolver(tables, symmetry, turns, coordinatesOf, permu
     if (length < 0) throw new Error('No two-phase solution');
     return Array.from(new Uint8Array(memory.buffer, native.solution_ptr(), length));
   };
-  solve.stats = () => ({ nodes: native.stats_nodes(), memoryBytes: memory.buffer.byteLength, tableBytes: address - native.__heap_base.value, lazyNineStates: native.lazy_nine_states(), lazyTenStates: native.lazy_ten_states() });
+  solve.stats = () => ({ nodes: native.stats_nodes(), memoryBytes: memory.buffer.byteLength, tableBytes: address - native.__heap_base.value, lazyNineStates: native.lazy_nine_states(), lazyTenStates: native.lazy_ten_states(), ...(typeof native.six_checks === 'function' ? { sixChecks: native.six_checks(), sixRejections: native.six_rejections() } : {}) });
   solve.bound = cube => native.phase_one_bound(...coordinatesOf(cube));
   solve.boundTwo = (corner, edge, middle) => native.phase_two_bound(corner, edge, middle);
   return solve;

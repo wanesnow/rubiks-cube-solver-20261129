@@ -1,5 +1,139 @@
 #include <stdint.h>
 
+static const uint16_t *six_position_moves;
+static const uint16_t *six_orientation_deltas;
+static const uint16_t *six_orientation_add;
+static const uint16_t *six_corner_ranks;
+static const uint32_t *six_packed_positions;
+static const uint16_t *six_packed_twists;
+static uint8_t *six_distances;
+static uint32_t six_histogram[32];
+static uint32_t six_maximum_depth;
+static uint32_t six_enabled;
+static uint32_t six_checked;
+static uint32_t six_rejected;
+static uint8_t *six_triple_orientations;
+
+void configure_six(uint32_t address, uint32_t enabled) {
+  const uint32_t *metadata = (const uint32_t *)(uintptr_t)address;
+  six_position_moves = (const uint16_t *)(uintptr_t)metadata[0];
+  six_orientation_deltas = (const uint16_t *)(uintptr_t)metadata[1];
+  six_orientation_add = (const uint16_t *)(uintptr_t)metadata[2];
+  six_corner_ranks = (const uint16_t *)(uintptr_t)metadata[3];
+  six_packed_positions = (const uint32_t *)(uintptr_t)metadata[4];
+  six_packed_twists = (const uint16_t *)(uintptr_t)metadata[5];
+  six_distances = (uint8_t *)(uintptr_t)metadata[6];
+  six_triple_orientations = (uint8_t *)(uintptr_t)metadata[7];
+  six_enabled = enabled;
+}
+
+void build_six_triple_orientations(void) {
+  for (uint32_t tuple = 0; tuple < 512; tuple++) {
+    uint32_t first = tuple & 7;
+    uint32_t second = (tuple >> 3) & 7;
+    uint32_t third = tuple >> 6;
+    for (uint32_t twist = 0; twist < 2187; twist++) {
+      uint32_t orientations = six_packed_twists[twist];
+      uint32_t code = ((orientations >> (first * 2)) & 3) * 9;
+      code += ((orientations >> (second * 2)) & 3) * 3;
+      code += (orientations >> (third * 2)) & 3;
+      six_triple_orientations[tuple * 2187 + twist] = code;
+    }
+  }
+}
+
+uint32_t six_corner_index(uint32_t corner, uint32_t twist) {
+  uint32_t positions = six_packed_positions[corner];
+#ifdef DIRECT_CORNER_PROJECTION
+  uint32_t orientations = six_packed_twists[twist];
+  uint32_t code = 0;
+  for (uint32_t piece = 0; piece < 6; piece++) {
+    uint32_t position = (positions >> (piece * 3)) & 7;
+    code = code * 3 + ((orientations >> (position * 2)) & 3);
+  }
+#else
+  uint32_t code = six_triple_orientations[(positions & 511) * 2187 + twist] * 27;
+  code += six_triple_orientations[(positions >> 9) * 2187 + twist];
+#endif
+  return six_corner_ranks[corner] * 729 + code;
+}
+
+uint32_t six_corner_bound(uint32_t corner, uint32_t twist) {
+  return six_distances[six_corner_index(corner, twist)];
+}
+
+uint32_t six_bound_batch(uint32_t address, uint32_t count, uint32_t repeats) {
+  const uint32_t *pairs = (const uint32_t *)(uintptr_t)address;
+  uint32_t total = 0;
+  for (uint32_t repeat = 0; repeat < repeats; repeat++) {
+    for (uint32_t index = 0; index < count; index++) total += six_corner_bound(pairs[index] & 65535, pairs[index] >> 16);
+  }
+  return total;
+}
+
+uint32_t build_six_corners(uint32_t queue_address) {
+  const uint32_t size = 14696640;
+  uint32_t *queue = (uint32_t *)(uintptr_t)queue_address;
+  for (uint32_t state = 0; state < size; state++) six_distances[state] = 255;
+  for (uint32_t depth = 0; depth < 32; depth++) six_histogram[depth] = 0;
+  six_distances[0] = 0;
+  six_histogram[0] = 1;
+  six_maximum_depth = 8;
+  queue[0] = 0;
+  uint32_t head = 0;
+  uint32_t tail = 1;
+  uint32_t assigned = 1;
+  while (head < tail) {
+    uint32_t state = queue[head++];
+    uint32_t depth = six_distances[state] + 1;
+    uint32_t position_offset = (state / 729) * 18;
+    uint32_t orientation_offset = (state % 729) * 729;
+    for (uint32_t move = 0; move < 18; move++) {
+      uint32_t delta = six_orientation_deltas[position_offset + move];
+      uint32_t next = six_position_moves[position_offset + move] * 729 + six_orientation_add[orientation_offset + delta];
+      if (six_distances[next] != 255) continue;
+      if (depth > 7 || (depth < 7 && tail == 1500000)) return 0;
+      six_distances[next] = depth;
+      six_histogram[depth]++;
+      assigned++;
+      if (depth < 7) queue[tail++] = next;
+    }
+  }
+  for (uint32_t state = 0; state < size; state++) {
+    if (six_distances[state] != 255) continue;
+    six_distances[state] = 8;
+    six_histogram[8]++;
+  }
+  return assigned;
+}
+
+uint32_t verify_six_corners(void) {
+  const uint32_t size = 14696640;
+  for (uint32_t state = 0; state < size; state++) {
+    uint32_t depth = six_distances[state];
+    if (depth > 8 || (state == 0 ? depth != 0 : depth == 0)) return state + 1;
+    uint32_t descent = state == 0;
+    uint32_t position_offset = (state / 729) * 18;
+    uint32_t orientation_offset = (state % 729) * 729;
+    for (uint32_t move = 0; move < 18; move++) {
+      uint32_t delta = six_orientation_deltas[position_offset + move];
+      uint32_t next = six_position_moves[position_offset + move] * 729 + six_orientation_add[orientation_offset + delta];
+      uint32_t next_depth = six_distances[next];
+      if (next_depth > depth + 1 || depth > next_depth + 1) return state + 1;
+      if (next_depth + 1 == depth) descent = 1;
+    }
+    if (depth < 8 && !descent) return state + 1;
+  }
+  return 0;
+}
+
+uint32_t six_histogram_ptr(void) {
+  return (uint32_t)(uintptr_t)six_histogram;
+}
+
+uint32_t six_checks(void) { return six_checked; }
+uint32_t six_rejections(void) { return six_rejected; }
+
 static const uint16_t *twist_moves;
 static const uint16_t *flip_moves;
 static const uint16_t *slice_moves;
@@ -328,6 +462,16 @@ static int32_t search_one(uint32_t twist, uint32_t flip, uint32_t slice, uint32_
     if (depth == 10 && (phase_one_depth <= 12 ? lazy_bound(next_twist, next_flip, next_slice) : exact_bound(next_twist, next_flip, next_slice)) >= depth) continue;
     if (depth > 3 && depth <= (int32_t)exact_depth + 1 && exact_bound(next_twist, next_flip, next_slice) >= depth) continue;
     uint32_t next_corner = corner_moves[corner_offset + move];
+    if (six_enabled && !first_only && phase_one_depth > 12) {
+      int32_t allowance = best_length - position - 2;
+      if (allowance < (int32_t)six_maximum_depth) {
+        six_checked++;
+        if (allowance < 0 || six_corner_bound(next_corner, next_twist) > (uint32_t)allowance) {
+          six_rejected++;
+          continue;
+        }
+      }
+    }
     path[position] = move;
     if (search_one(next_twist, next_flip, next_slice, next_corner, depth - 1, face, position + 1)) return 1;
   }

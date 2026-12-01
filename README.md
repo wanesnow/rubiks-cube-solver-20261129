@@ -53,25 +53,35 @@ It starts only after the first pass has solved every cube, so its cache accesses
 cannot change the earlier searches. These deeper searches read the existing
 exact/admissible cache bounds without generating more one-ply lookahead probes.
 Every earlier answer is retained unless a strictly shorter solving sequence is
-found. Attempt counts are derived from remaining-work balances at depth boundaries
+found. During these deeper native searches, an additional admissible goal bound
+projects the positions and orientations of six corner pieces. Its 8P6 x 3^6
+space has 14,696,640 states. A complete breadth-first search through depth seven
+assigns 5,652,668 exact distances; other states carry the lower bound eight.
+The temporary queue has 1,500,000 slots. A generated three-position orientation
+lookup makes each projection cheap, without reconstructing the full cubie state.
+The bound rejects a child only when no raw solution shorter than the incumbent
+can remain. It is not a phase-one subgroup distance and is not applied to the
+initial, base-frame or premove searches. Every table is generated from this
+solver's own move definitions; no cube-specific answers or external tables ship.
+Attempt counts are derived from remaining-work balances at depth boundaries
 rather than maintained with a second store in every search transition.
 
 `solver.c` is the original freestanding C implementation of the same two-phase
 search and exact-neighborhood BFS. Its compiled `solver.wasm` has no imports and
 runs through Node's built-in WebAssembly API. The large neighborhood is generated
 directly in WebAssembly memory, not duplicated in JavaScript or shipped as data.
-`main.ts` retains the reference JavaScript search and owns geometry, table setup,
+`cornergoal.mjs` builds the projected goal transitions, using generated inverse
+move destinations and a temporary partial-permutation rank lookup.
+`main.ts` retains the base reference JavaScript search and owns geometry, table setup,
 coordinate frames, incumbent sharing, premove composition and input/output.
 The development compiler is WASI SDK 34; it is not needed when the entry runs.
 
 To rebuild with that SDK's `clang`:
 
 ```sh
-clang --target=wasm32 -O3 -nostdlib -fno-builtin solver.c -o solver.wasm \
-  -Wl,--no-entry,--strip-all,--initial-memory=134217728,--max-memory=268435456,--export-memory \
-  -Wl,--export=configure,--export=solve_cube,--export=solution_ptr,--export=stats_nodes \
-  -Wl,--export=build_exact,--export=exact_histogram_ptr,--export=phase_one_bound,--export=phase_two_bound \
-  -Wl,--export=lazy_nine_states,--export=lazy_ten_states,--export=__heap_base
+clang solver.c -O3 -nostdlib -o solver.wasm \
+  -Wl,--no-entry,--export-all,--export=__heap_base,--stack-first \
+  -Wl,-z,stack-size=1048576,--initial-memory=2097152,--max-memory=536870912
 ```
 
 Run `node main.ts` with input at `/input/<id>/cube.txt`; solutions are written to
