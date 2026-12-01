@@ -81,6 +81,7 @@ export function createNativeSolver(tables, symmetry, turns, coordinatesOf, permu
     if (length < 0) throw new Error('No two-phase solution');
     return Array.from(new Uint8Array(memory.buffer, native.solution_ptr(), length));
   };
+  if (typeof native.set_anytime === 'function') solve.anytime = enabled => native.set_anytime(enabled);
   solve.stats = () => ({ nodes: native.stats_nodes(), memoryBytes: memory.buffer.byteLength, tableBytes: address - native.__heap_base.value, lazyNineStates: native.lazy_nine_states(), lazyTenStates: native.lazy_ten_states(), ...(typeof native.full_checks === 'function' ? { fullChecks: native.full_checks(), fullRejections: native.full_rejections() } : {}) });
   solve.bound = cube => native.phase_one_bound(...coordinatesOf(cube));
   solve.boundTwo = (corner, edge, middle) => native.phase_two_bound(corner, edge, middle);

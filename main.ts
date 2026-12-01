@@ -567,7 +567,7 @@ export function solveWithPremoves(cube, tables, budget = 4000000, options = {}) 
   return best;
 }
 
-export function solveSet(cubes, tables, budget, options = {}) {
+function solveBaseSet(cubes, tables, budget, options = {}) {
   const answers = cubes.map(cube => solveWithPremoves(cube, tables, budget, options));
   if (options.adaptiveBudget > 0) {
     const completed = new Uint8Array(cubes.length);
@@ -619,6 +619,76 @@ export function solveSet(cubes, tables, budget, options = {}) {
   return answers;
 }
 
+export function solveSet(cubes, tables, budget, options = {}) {
+  const native = tables.anytimeCore ?? tables.nativeSolve;
+  if (!(options.extraBudget > 0) || typeof native.anytime !== 'function') return solveBaseSet(cubes, tables, budget, options);
+  tables.anytimeCore = native;
+  const searched = new Map();
+  let mode = 0;
+  const profile = { originalAdaptiveCalls: 0, extraCalls: 0, extraAttempts: 0, extraImprovements: 0 };
+  const tracked = (cube, stateTables, frameBudget, incumbent, searchOptions) => {
+    const result = native(cube, stateTables, frameBudget, incumbent, searchOptions);
+    if (searchOptions?.refinementMinimumDepth === 13) {
+      const key = cube.join(',');
+      const nodes = native.stats().nodes;
+      const prior = searched.get(key);
+      const before = incumbent?.length ?? 0;
+      let exhaustedGoal = prior?.exhaustedGoal ?? 0;
+      if (nodes < frameBudget && (mode || result.length === before)) exhaustedGoal = Math.max(exhaustedGoal, result.length);
+      searched.set(key, { goal: before, result: result.length, budget: frameBudget, nodes, exhaustedGoal });
+      if (mode) {
+        profile.extraCalls++;
+        profile.extraAttempts += nodes;
+        if (result.length < before) profile.extraImprovements++;
+      } else profile.originalAdaptiveCalls++;
+    }
+    return result;
+  };
+  tracked.anytime = enabled => { mode = enabled; native.anytime(enabled); };
+  tracked.stats = () => ({ ...native.stats(), selectiveAnytime: { ...profile } });
+  tracked.bound = native.bound;
+  tracked.boundTwo = native.boundTwo;
+  tables.nativeSolve = tracked;
+  tracked.anytime(0);
+  const answers = solveBaseSet(cubes, tables, budget, options);
+  const candidates = [];
+  for (let index = 0; index < cubes.length; index++) {
+    for (let inverted = 0; inverted < 2; inverted++) {
+      const source = inverted ? inverse(cubes[index]) : cubes[index];
+      for (let frame = 0; frame < 3; frame++) {
+        const state = changeFrame(source, frame);
+        candidates.push({ index, inverted, frame, state, key: state.join(','), attempts: 0 });
+      }
+    }
+  }
+  tracked.anytime(1);
+  let remaining = options.extraBudget;
+  const frameBudget = options.extraFrameBudget ?? 2000000;
+  const deeper = { ...options, refinementMinimumDepth: 13, phaseOneLimit: 13 };
+  while (remaining > 32) {
+    let chosen = null;
+    for (const candidate of candidates) {
+      const length = answers[candidate.index].length;
+      if (length <= 14 || candidate.attempts >= 2) continue;
+      const prior = searched.get(candidate.key);
+      if (prior && length <= prior.exhaustedGoal) continue;
+      if (prior && prior.goal <= length && !(prior.nodes >= prior.budget && frameBudget > prior.budget)) continue;
+      if (chosen === null || length > answers[chosen.index].length || length === answers[chosen.index].length && candidate.attempts < chosen.attempts) chosen = candidate;
+    }
+    if (chosen === null) break;
+    const best = answers[chosen.index];
+    const incumbent = (chosen.inverted ? inverseMoves(best) : best).map(move => frames[chosen.frame].faces[Math.floor(move / 3)] * 3 + move % 3);
+    const result = tracked(chosen.state, tables, Math.min(frameBudget, remaining - 32), incumbent, deeper);
+    remaining -= native.stats().nodes;
+    const candidate = result.map(move => frames[chosen.frame].inverseFaces[Math.floor(move / 3)] * 3 + move % 3);
+    const answer = simplify(chosen.inverted ? inverseMoves(candidate) : candidate);
+    if (answer.length < best.length) answers[chosen.index] = answer;
+    chosen.attempts++;
+  }
+  tracked.anytime(0);
+  return answers;
+}
+
 export function moveText(moves) {
   return moves.map(move => faceNames[Math.floor(move / 3)] + ['', '2', "'"][move % 3]).join(' ') + '\n';
 }
@@ -628,7 +698,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const outputDirectory = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
   const tables = makeNativeTables();
   const cubes = Array.from({ length: 10 }, (unused, index) => decode(readFileSync(join(inputDirectory, 'i' + String(index + 1).padStart(3, '0'), 'cube.txt'), 'utf8')));
-  const answers = solveSet(cubes, tables, 16000000, { preBudget: 250000, preTwoBudget: 25000, preExtraBudget: 25000, preThreeBudget: 50000, preThreeLimit: 32, adaptiveBudget: 120000000, shortNumerator: 1, mediumNumerator: 2 });
+  const answers = solveSet(cubes, tables, 16000000, { preBudget: 250000, preTwoBudget: 25000, preExtraBudget: 25000, preThreeBudget: 50000, preThreeLimit: 32, adaptiveBudget: 180000000, shortNumerator: 1, mediumNumerator: 2, extraBudget: 20000000, extraFrameBudget: 2000000 });
   for (let index = 1; index <= 10; index++) {
     const id = 'i' + String(index).padStart(3, '0');
     mkdirSync(join(outputDirectory, id), { recursive: true });

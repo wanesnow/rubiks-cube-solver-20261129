@@ -45,7 +45,7 @@ budget. This extends the existing packed table without allocating another large
 database or generating the complete depth-nine neighborhood at startup.
 
 A second whole-set pass explores phase-one depth thirteen under a total cap of
-120,000,000 additional move attempts. It deterministically prioritizes the longest
+180,000,000 additional move attempts. It deterministically prioritizes the longest
 current answer, then the cube with fewer frames tried, then the input index.
 Each of the six frames gets up to 4,000,000 attempts for an answer of eighteen or
 more moves, 1,000,000 for seventeen, or 200,000 for fifteen/sixteen. Actual native
@@ -81,6 +81,17 @@ root recovery, and physical sticker conjugations. The decoded packed payload's
 SHA-256 is a58c3278af940fadcb41563a9cfd0d56ee051628bd0bd73c6924bbf6739018fa.
 Attempt counts are derived from remaining-work balances at depth boundaries
 rather than maintained with a second store in every search transition.
+
+A selective final pass gets at most 20,000,000 further move attempts, with
+2,000,000 per call. It records each oriented state's incumbent, actual work,
+requested work and exhausted goal during the preceding deep pass. It revisits
+only states whose incumbent improved, states not yet searched, or interrupted
+states for which the new allowance exceeds the prior one. It skips unchanged
+goals already explored with a larger allowance. Within each final call, a strict
+improvement permits another depth-thirteen search using only the remaining work.
+There are at most two calls per candidate; earlier answers are never replaced
+by an equal-length or longer sequence. All scheduling uses fixed work counts,
+not elapsed time, input identity, practice answers or external data.
 
 `solver.c` is the original freestanding C implementation of the same two-phase
 search and exact-neighborhood BFS. Its compiled `solver.wasm` has no imports and

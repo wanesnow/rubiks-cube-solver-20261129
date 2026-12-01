@@ -1,5 +1,8 @@
 #include <stdint.h>
 
+static uint32_t anytime_enabled;
+void set_anytime(uint32_t enabled) { anytime_enabled = enabled; }
+
 static const uint16_t *twist_moves;
 static const uint16_t *flip_moves;
 static const uint16_t *slice_moves;
@@ -421,7 +424,11 @@ int32_t solve_cube(uint32_t cube_address, uint32_t twist, uint32_t flip, uint32_
     if (balanced) remaining = per_depth;
     if (remaining < 0) break;
     int64_t before_search = remaining;
-    search_one(twist, flip, slice, corner, phase_one_depth, 6, 0, root_goal);
+    int32_t prior_length;
+    do {
+      prior_length = best_length;
+      search_one(twist, flip, slice, corner, phase_one_depth, 6, 0, root_goal);
+    } while (anytime_enabled && phase_one_depth > 12 && best_length > 14 && best_length < prior_length && remaining >= 0);
     nodes_attempted += (uint32_t)(before_search - remaining);
   }
   return best_length;
