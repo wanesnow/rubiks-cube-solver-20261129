@@ -18,7 +18,7 @@ Another 432 canonical two-premove variants include opposite quarters and other
 second turns. From 1,392 canonical three-premove prefixes per frame, a stable
 phase-one-bound ranking selects up to 32 searches per frame. All refinements
 preserve the best solution from the earlier stages.
-The fixed budgets are 16,000,000 attempts per base frame, 1,000,000 per one-quarter
+The fixed budgets are 16,000,000 attempts per base frame, 500,000 per one-quarter
 variant, 25,000 per two-premove variant and 50,000 per selected three-premove
 variant. Premove composition preserves the
 cube-group identity; no practice cube or scramble is embedded in the solver.
@@ -35,12 +35,18 @@ lower bound ten. Every examined transition is charged to the same fixed work
 budget. This extends the existing packed table without allocating another large
 database or generating the complete depth-nine neighborhood at startup.
 
-A second whole-set pass explores phase-one depth thirteen in all six frames,
-with 4,000,000 additional move attempts per frame. It starts only after the first
-pass has solved every cube, so its cache accesses cannot change the earlier
-searches. These deeper searches read the existing exact/admissible cache bounds
-without generating more one-ply lookahead probes. Every earlier answer is retained
-unless a strictly shorter solving sequence is found.
+A second whole-set pass explores phase-one depth thirteen under a total cap of
+120,000,000 additional move attempts. It deterministically prioritizes the longest
+current answer, then the cube with fewer frames tried, then the input index.
+Each of the six frames gets up to 4,000,000 attempts for an answer of eighteen or
+more moves, 1,000,000 for seventeen, or 200,000 for fifteen/sixteen. Actual native
+work is charged to the whole-set cap, including recursive budget unwind attempts.
+It starts only after the first pass has solved every cube, so its cache accesses
+cannot change the earlier searches. These deeper searches read the existing
+exact/admissible cache bounds without generating more one-ply lookahead probes.
+Every earlier answer is retained unless a strictly shorter solving sequence is
+found. Attempt counts are derived from remaining-work balances at depth boundaries
+rather than maintained with a second store in every search transition.
 
 `solver.c` is the original freestanding C implementation of the same two-phase
 search and exact-neighborhood BFS. Its compiled `solver.wasm` has no imports and

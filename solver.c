@@ -130,7 +130,6 @@ static int32_t lazy_bound(uint32_t twist, uint32_t flip, uint32_t slice) {
   if (exact_depth != 8) return (int32_t)exact_depth + 1;
   depth = 10;
   for (uint32_t move = 0; move < 18; move++) {
-    nodes_attempted++;
     if (--remaining < 0) return 9;
     uint32_t next_twist = twist_moves[twist * 18 + move];
     uint32_t next_flip = flip_moves[flip * 18 + move];
@@ -276,7 +275,6 @@ static int32_t search_two(uint32_t corner, uint32_t edge, uint32_t middle, int32
     uint32_t index = allowed_two[previous][choice];
     int32_t move = phase_two_moves[index];
     int32_t face = move / 3;
-    nodes_attempted++;
     if (--remaining < 0 || --endpoint_remaining < 0) return 0;
     uint32_t next_corner = corner_two_moves[corner_offset + index];
     uint32_t next_middle = middle_moves[middle_offset + index];
@@ -319,7 +317,6 @@ static int32_t search_one(uint32_t twist, uint32_t flip, uint32_t slice, uint32_
   for (uint32_t choice = 0; choice < allowed_one_count[previous]; choice++) {
     int32_t move = allowed_one[previous][choice];
     int32_t face = move / 3;
-    nodes_attempted++;
     if (--remaining < 0) return 0;
     uint32_t next_slice = slice_moves[slice_offset + move];
     uint32_t next_twist = twist_moves[twist_offset + move];
@@ -352,6 +349,7 @@ int32_t solve_cube(uint32_t cube_address, uint32_t twist, uint32_t flip, uint32_
   initial = maximum(initial, twist_flip[twist * 2048 + flip]);
   initial = maximum(initial, exact_bound(twist, flip, slice));
   for (phase_one_depth = initial; phase_one_depth <= 12 && best_length < 0; phase_one_depth++) search_one(twist, flip, slice, corner, phase_one_depth, 6, 0);
+  nodes_attempted = (uint32_t)(INT64_MAX - remaining);
   if (best_length < 0 || best_length <= 14) return best_length;
   first_only = 0;
   minimum_depth = maximum(initial, minimum_depth);
@@ -361,7 +359,9 @@ int32_t solve_cube(uint32_t cube_address, uint32_t twist, uint32_t flip, uint32_
   for (phase_one_depth = minimum_depth; phase_one_depth <= maximum_depth; phase_one_depth++) {
     if (balanced) remaining = per_depth;
     if (remaining < 0) break;
+    int64_t before_search = remaining;
     search_one(twist, flip, slice, corner, phase_one_depth, 6, 0);
+    nodes_attempted += (uint32_t)(before_search - remaining);
   }
   return best_length;
 }
