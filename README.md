@@ -108,6 +108,13 @@ at depth thirteen with at most 500,000 attempts per variant and continues after
 strict improvements. It preserves all earlier answers, using exact cube-group
 composition in both directions and all three axis frames.
 
+A last additive pass considers forty canonical two-quarter side prefixes in
+both directions and all three axis frames. It retains the complete single-prefix
+depth-thirteen search, then explores phase one at depth fourteen with a separate
+20,000,000-attempt whole-set cap and 500,000 attempts per call. It uses the same
+bound-ranked, longest-first order and accepts only strictly shorter answers.
+Older public solver functions retain their original search and work budgets.
+
 `solver.c` is the original freestanding C implementation of the same two-phase
 search and exact-neighborhood BFS. Its compiled `solver.wasm` has no imports and
 runs through Node's built-in WebAssembly API. The large neighborhood is generated

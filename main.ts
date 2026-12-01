@@ -729,13 +729,18 @@ export function solveLateSet(cubes, tables, budget, options = {}) {
   return answers;
 }
 
-function refinePremoves(cubes, original, tables, options = {}) {
+function refinePremoves(cubes, original, tables, options = {}, paired = false) {
   const answers = original.map(answer => answer.slice());
   const native = tables.anytimeCore ?? tables.nativeSolve;
   const profile = { candidates: 0, calls: 0, attempts: 0, improvements: 0, saved: 0, depth: options.refinePremoveDepth ?? 13 };
   let remaining = options.refinePremoveBudget ?? 20000000;
   if (remaining <= 32 || typeof native?.anytime !== 'function') return { answers, profile };
   const selected = [3, 5, 6, 8, 12, 14, 15, 17];
+  const prefixes = paired ? selected.flatMap(first => selected.filter(second => {
+    const firstFace = Math.floor(first / 3);
+    const secondFace = Math.floor(second / 3);
+    return firstFace !== secondFace && (firstFace % 3 !== secondFace % 3 || firstFace < secondFace);
+  }).map(second => ({ pre: [first, second], prefix: multiply(turns[first], turns[second]) }))) : selected.map(move => ({ pre: [move], prefix: turns[move] }));
   const candidates = [];
   for (let index = 0; index < cubes.length; index++) {
     if (answers[index].length <= 14) continue;
@@ -743,8 +748,8 @@ function refinePremoves(cubes, original, tables, options = {}) {
       const source = inverted ? inverse(cubes[index]) : cubes[index];
       for (let frame = 0; frame < 3; frame++) {
         const oriented = changeFrame(source, frame);
-        for (const pre of selected) {
-          const state = multiply(turns[pre], oriented);
+        for (const { pre, prefix } of prefixes) {
+          const state = multiply(prefix, oriented);
           candidates.push({ index, inverted, frame, pre, state, bound: native.bound?.(state) ?? 0, done: false });
         }
       }
@@ -764,14 +769,14 @@ function refinePremoves(cubes, original, tables, options = {}) {
       chosen.done = true;
       const best = answers[chosen.index];
       const mapped = (chosen.inverted ? inverseMoves(best) : best).map(move => frames[chosen.frame].faces[Math.floor(move / 3)] * 3 + move % 3);
-      const incumbent = simplify([...mapped, ...inverseMoves([chosen.pre])]);
+      const incumbent = simplify([...mapped, ...inverseMoves(chosen.pre)]);
       const allowance = Math.min(options.refinePremoveFrameBudget ?? 500000, remaining - 32);
       const result = native(chosen.state, tables, allowance, incumbent, deeper);
       const attempted = native.stats().nodes;
       remaining -= attempted;
       profile.calls++;
       profile.attempts += attempted;
-      const candidate = simplify([...result, chosen.pre]).map(move => frames[chosen.frame].inverseFaces[Math.floor(move / 3)] * 3 + move % 3);
+      const candidate = simplify([...result, ...chosen.pre]).map(move => frames[chosen.frame].inverseFaces[Math.floor(move / 3)] * 3 + move % 3);
       const answer = simplify(chosen.inverted ? inverseMoves(candidate) : candidate);
       if (answer.length < best.length) {
         answers[chosen.index] = answer;
@@ -793,6 +798,19 @@ export function solvePremoveSet(cubes, tables, budget, options = {}) {
   return result.answers;
 }
 
+export function solvePairSet(cubes, tables, budget, options = {}) {
+  const original = solvePremoveSet(cubes, tables, budget, { ...options, refinePremoveDepth: 13 });
+  const result = refinePremoves(cubes, original, tables, {
+    ...options,
+    refinePremoveDepth: 14,
+    refinePremoveBudget: options.pair14Budget ?? 20000000,
+    refinePremoveFrameBudget: options.pair14FrameBudget ?? 500000,
+  }, true);
+  const previousStats = tables.nativeSolve.stats;
+  if (typeof previousStats === 'function') tables.nativeSolve.stats = () => ({ ...previousStats(), pair14: { ...result.profile } });
+  return result.answers;
+}
+
 export function moveText(moves) {
   return moves.map(move => faceNames[Math.floor(move / 3)] + ['', '2', "'"][move % 3]).join(' ') + '\n';
 }
@@ -802,7 +820,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const outputDirectory = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
   const tables = makeNativeTables();
   const cubes = Array.from({ length: 10 }, (unused, index) => decode(readFileSync(join(inputDirectory, 'i' + String(index + 1).padStart(3, '0'), 'cube.txt'), 'utf8')));
-  const answers = solvePremoveSet(cubes, tables, 16000000, { preBudget: 250000, preTwoBudget: 25000, preExtraBudget: 25000, preThreeBudget: 50000, preThreeLimit: 32, adaptiveBudget: 180000000, shortNumerator: 1, mediumNumerator: 2, extraBudget: 20000000, extraFrameBudget: 2000000, lateBudget: 20000000, lateFrameBudget: 2000000, refinePremoveBudget: 20000000, refinePremoveFrameBudget: 500000 });
+  const answers = solvePairSet(cubes, tables, 16000000, { preBudget: 250000, preTwoBudget: 25000, preExtraBudget: 25000, preThreeBudget: 50000, preThreeLimit: 32, adaptiveBudget: 180000000, shortNumerator: 1, mediumNumerator: 2, extraBudget: 20000000, extraFrameBudget: 2000000, lateBudget: 20000000, lateFrameBudget: 2000000, refinePremoveBudget: 20000000, refinePremoveFrameBudget: 500000, pair14Budget: 20000000, pair14FrameBudget: 500000 });
   for (let index = 1; index <= 10; index++) {
     const id = 'i' + String(index).padStart(3, '0');
     mkdirSync(join(outputDirectory, id), { recursive: true });
