@@ -35,6 +35,13 @@ lower bound ten. Every examined transition is charged to the same fixed work
 budget. This extends the existing packed table without allocating another large
 database or generating the complete depth-nine neighborhood at startup.
 
+A second whole-set pass explores phase-one depth thirteen in all six frames,
+with 2,000,000 additional move attempts per frame. It starts only after the first
+pass has solved every cube, so its cache accesses cannot change the earlier
+searches. These deeper searches read the existing exact/admissible cache bounds
+without generating more one-ply lookahead probes. Every earlier answer is retained
+unless a strictly shorter solving sequence is found.
+
 `solver.c` is the original freestanding C implementation of the same two-phase
 search and exact-neighborhood BFS. Its compiled `solver.wasm` has no imports and
 runs through Node's built-in WebAssembly API. The large neighborhood is generated

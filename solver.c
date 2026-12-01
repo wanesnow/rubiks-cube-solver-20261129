@@ -327,7 +327,7 @@ static int32_t search_one(uint32_t twist, uint32_t flip, uint32_t slice, uint32_
     uint32_t next_flip = flip_moves[flip_offset + move];
     if (flip_slice[next_flip * 495 + next_slice] >= depth) continue;
     if (twist_flip[next_twist * 2048 + next_flip] >= depth) continue;
-    if (depth == 10 && lazy_bound(next_twist, next_flip, next_slice) >= depth) continue;
+    if (depth == 10 && (phase_one_depth <= 12 ? lazy_bound(next_twist, next_flip, next_slice) : exact_bound(next_twist, next_flip, next_slice)) >= depth) continue;
     if (depth > 3 && depth <= (int32_t)exact_depth + 1 && exact_bound(next_twist, next_flip, next_slice) >= depth) continue;
     uint32_t next_corner = corner_moves[corner_offset + move];
     path[position] = move;

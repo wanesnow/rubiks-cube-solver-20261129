@@ -561,6 +561,31 @@ export function solveWithPremoves(cube, tables, budget = 4000000, options = {}) 
   return best;
 }
 
+export function solveSet(cubes, tables, budget, options = {}) {
+  const answers = cubes.map(cube => solveWithPremoves(cube, tables, budget, options));
+  if (!(options.depth13Budget > 0)) return answers;
+  const deeper = { ...options, refinementMinimumDepth: 13, phaseOneLimit: 13 };
+  for (let index = 0; index < cubes.length; index++) {
+    let best = answers[index];
+    if (best.length <= 14) continue;
+    for (let inverted = 0; inverted < 2; inverted++) {
+      const source = inverted ? inverse(cubes[index]) : cubes[index];
+      for (let frame = 0; frame < 3; frame++) {
+        const oriented = changeFrame(source, frame);
+        const incumbent = (inverted ? inverseMoves(best) : best).map(move => frames[frame].faces[Math.floor(move / 3)] * 3 + move % 3);
+        const result = tables.nativeSolve(oriented, tables, options.depth13Budget, incumbent, deeper);
+        const candidate = result.map(move => frames[frame].inverseFaces[Math.floor(move / 3)] * 3 + move % 3);
+        const answer = simplify(inverted ? inverseMoves(candidate) : candidate);
+        if (answer.length < best.length) best = answer;
+        if (best.length <= 14) break;
+      }
+      if (best.length <= 14) break;
+    }
+    answers[index] = best;
+  }
+  return answers;
+}
+
 export function moveText(moves) {
   return moves.map(move => faceNames[Math.floor(move / 3)] + ['', '2', "'"][move % 3]).join(' ') + '\n';
 }
@@ -569,11 +594,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const inputDirectory = process.env.MAKEFUN_INPUT_DIR ?? '/input';
   const outputDirectory = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
   const tables = makeNativeTables();
+  const cubes = Array.from({ length: 10 }, (unused, index) => decode(readFileSync(join(inputDirectory, 'i' + String(index + 1).padStart(3, '0'), 'cube.txt'), 'utf8')));
+  const answers = solveSet(cubes, tables, 16000000, { preBudget: 1000000, preTwoBudget: 25000, preExtraBudget: 25000, preThreeBudget: 50000, preThreeLimit: 32, depth13Budget: 2000000 });
   for (let index = 1; index <= 10; index++) {
     const id = 'i' + String(index).padStart(3, '0');
-    const cube = decode(readFileSync(join(inputDirectory, id, 'cube.txt'), 'utf8'));
-    const solution = solveWithPremoves(cube, tables, 16000000, { preBudget: 1000000, preTwoBudget: 25000, preExtraBudget: 25000, preThreeBudget: 50000, preThreeLimit: 32 });
     mkdirSync(join(outputDirectory, id), { recursive: true });
-    writeFileSync(join(outputDirectory, id, 'solution.txt'), moveText(solution));
+    writeFileSync(join(outputDirectory, id, 'solution.txt'), moveText(answers[index - 1]));
   }
 }
