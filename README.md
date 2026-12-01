@@ -93,6 +93,15 @@ There are at most two calls per candidate; earlier answers are never replaced
 by an equal-length or longer sequence. All scheduling uses fixed work counts,
 not elapsed time, input identity, practice answers or external data.
 
+A final additive pass explores phase-one depth fourteen, retaining the complete
+earlier answer set. It shares a cap of 20,000,000 move attempts across the ten
+cubes, with at most 2,000,000 per call and six axis/inverse frames per cube.
+Longest current answers are considered first, with tried-frame count and input
+index resolving ties. Exact corner-goal propagation prunes impossible suffixes.
+A strict improvement permits continued search inside the same remaining cap;
+equal-length and longer answers are rejected. The original native kernel is
+unchanged, and older kernels without anytime support retain the earlier path.
+
 `solver.c` is the original freestanding C implementation of the same two-phase
 search and exact-neighborhood BFS. Its compiled `solver.wasm` has no imports and
 runs through Node's built-in WebAssembly API. The large neighborhood is generated
