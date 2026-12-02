@@ -821,9 +821,9 @@ export function moveText(moves) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const inputDirectory = process.env.MAKEFUN_INPUT_DIR ?? '/input';
   const outputDirectory = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-  const tables = makeNativeTables({ exactDepth: 9 });
+  const tables = makeNativeTables({ exactDepth: 9, earlyCorner: false });
   const cubes = Array.from({ length: 10 }, (unused, index) => decode(readFileSync(join(inputDirectory, 'i' + String(index + 1).padStart(3, '0'), 'cube.txt'), 'utf8')));
-  const answers = solvePairSet(cubes, tables, 16000000, { preBudget: 250000, preTwoBudget: 25000, preExtraBudget: 25000, preThreeBudget: 50000, preThreeLimit: 32, adaptiveBudget: 180000000, shortNumerator: 1, mediumNumerator: 2, extraBudget: 20000000, extraFrameBudget: 2000000, lateBudget: 20000000, lateFrameBudget: 2000000, refinePremoveBudget: 20000000, refinePremoveFrameBudget: 500000, pair14Budget: 20000000, pair14FrameBudget: 500000 });
+  const answers = solvePairSet(cubes, tables, 16000000, { preBudget: 300000, preTwoBudget: 25000, preExtraBudget: 25000, preThreeBudget: 50000, preThreeLimit: 32, adaptiveBudget: 180000000, shortNumerator: 1, mediumNumerator: 2, extraBudget: 20000000, extraFrameBudget: 2000000, lateBudget: 20000000, lateFrameBudget: 2000000, refinePremoveBudget: 20000000, refinePremoveFrameBudget: 500000, pair14Budget: 20000000, pair14FrameBudget: 500000 });
   for (let index = 1; index <= 10; index++) {
     const id = 'i' + String(index).padStart(3, '0');
     mkdirSync(join(outputDirectory, id), { recursive: true });

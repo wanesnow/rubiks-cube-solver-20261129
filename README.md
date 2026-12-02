@@ -156,3 +156,10 @@ Practice scores are not final standings: the scored cubes are drawn after the
 entry deadline. Move definitions and scoring follow the published kit; the solver
 implementation is independently written rather than copied from the house bot
 or another entry.
+
+The symmetry-index hot path uses precomputed orbit bases, sparse symmetry masks,
+and packed slice corrections. Exact index values, all depth-nine distance cells,
+and fixed-work answers are independently checked against the earlier kernel.
+Singleton premove allowance is 300,000 attempts; shared
+depth-thirteen allowance is 180,000,000 attempts. All two-/three-premove caps remain
+unchanged. Early corner-goal pruning is disabled.

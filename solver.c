@@ -31,6 +31,9 @@ static const uint16_t *flip_correction;
 static const uint16_t *choice_offsets;
 static const uint8_t *choice_values;
 static const uint8_t *turns;
+static uint32_t exact_class_bases[2187];
+static uint16_t exact_choice_masks[2187];
+static uint32_t exact_slice_packed[495 * 16];
 static uint32_t exact_depth;
 static uint8_t path[40];
 static uint8_t best_moves[40];
@@ -156,6 +159,13 @@ void configure(uint32_t address) {
   exact_depth = metadata[24];
   inverse_permutation = (const uint16_t *)(uintptr_t)metadata[25];
   inverse_combination = (const uint8_t *)(uintptr_t)metadata[26];
+  for (uint32_t twist = 0; twist < 2187; twist++) {
+    exact_class_bases[twist] = (uint32_t)twist_class[twist] * 1013760;
+    uint32_t mask = 0;
+    for (uint32_t choice = choice_offsets[twist]; choice < choice_offsets[twist + 1]; choice++) mask |= 1U << choice_values[choice];
+    exact_choice_masks[twist] = mask;
+  }
+  for (uint32_t index = 0; index < 495 * 16; index++) exact_slice_packed[index] = (uint32_t)flip_correction[index] * 512 + slice_symmetry[index];
   for (int32_t previous = 0; previous < 7; previous++) {
     allowed_one_count[previous] = 0;
     allowed_two_count[previous] = 0;
@@ -179,15 +189,40 @@ static int32_t minimum(int32_t first, int32_t second) {
 }
 
 static uint32_t exact_index(uint32_t twist, uint32_t flip, uint32_t slice) {
-  uint32_t least = UINT32_MAX;
+  uint32_t mask = exact_choice_masks[twist];
+  uint32_t symmetry = __builtin_ctz(mask);
   uint32_t flip_offset = flip * 16;
   uint32_t slice_offset = slice * 16;
-  for (uint32_t index = choice_offsets[twist]; index < choice_offsets[twist + 1]; index++) {
-    uint32_t symmetry = choice_values[index];
-    uint32_t coordinate = (uint32_t)(flip_symmetry[flip_offset + symmetry] ^ flip_correction[slice_offset + symmetry]) * 495 + slice_symmetry[slice_offset + symmetry];
+  uint32_t packed = exact_slice_packed[slice_offset + symmetry];
+  uint32_t least = (uint32_t)(flip_symmetry[flip_offset + symmetry] ^ (packed >> 9)) * 495 + (packed & 511);
+  mask &= mask - 1;
+  while (mask) {
+    symmetry = __builtin_ctz(mask);
+    packed = exact_slice_packed[slice_offset + symmetry];
+    uint32_t coordinate = (uint32_t)(flip_symmetry[flip_offset + symmetry] ^ (packed >> 9)) * 495 + (packed & 511);
     if (coordinate < least) least = coordinate;
+    mask &= mask - 1;
   }
-  return (uint32_t)twist_class[twist] * 1013760 + least;
+  return exact_class_bases[twist] + least;
+}
+
+uint32_t packed_index_value(uint32_t twist, uint32_t flip, uint32_t slice) {
+  return exact_index(twist, flip, slice);
+}
+
+uint32_t verify_index_metadata(void) {
+  uint32_t checked = 0;
+  for (uint32_t twist = 0; twist < 2187; twist++) {
+    uint32_t mask = 0;
+    for (uint32_t choice = choice_offsets[twist]; choice < choice_offsets[twist + 1]; choice++) mask |= 1U << choice_values[choice];
+    if (mask == 0 || exact_choice_masks[twist] != mask || exact_class_bases[twist] != (uint32_t)twist_class[twist] * 1013760) return 0;
+    checked++;
+  }
+  for (uint32_t index = 0; index < 495 * 16; index++) {
+    if ((exact_slice_packed[index] & 511) != slice_symmetry[index] || (exact_slice_packed[index] >> 9) != flip_correction[index]) return 0;
+    checked++;
+  }
+  return checked;
 }
 
 static uint32_t exact_code(uint32_t twist, uint32_t flip, uint32_t slice) {

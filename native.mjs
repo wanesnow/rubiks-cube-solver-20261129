@@ -82,6 +82,8 @@ export function createNativeSolver(tables, symmetry, turns, coordinatesOf, permu
     return Array.from(new Uint8Array(memory.buffer, native.solution_ptr(), length));
   };
   solve.verifySteps = () => native.verify_exact_steps();
+  solve.verifyIndexMetadata = () => native.verify_index_metadata();
+  solve.exactIndex = (twist, flip, slice) => native.packed_index_value(twist, flip, slice);
   solve.exactBound = cube => native.exact_distance_bound(...coordinatesOf(cube));
   solve.exactChild = (cube, parent) => native.exact_distance_child(...coordinatesOf(cube), parent);
   solve.verifyExact = reference => {
