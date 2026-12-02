@@ -5,6 +5,7 @@ import { buildNeighborhood, buildDenseNeighborhood } from './neighborhood.mjs';
 import { makePhaseOneSymmetry } from './symmetry.mjs';
 import { makeOrientationPairBuilder } from './pairbounds.mjs';
 import { createNativeSolver } from './native.mjs';
+import { makeNativePairBuilder } from './native-pairs.mjs';
 
 const faceNames = 'URFDLB';
 const normals = [[0, 1, 0], [1, 0, 0], [0, 0, 1], [0, -1, 0], [-1, 0, 0], [0, 0, -1]];
@@ -328,9 +329,11 @@ export function makeTables(options = {}) {
 }
 
 export function makeNativeTables(options = {}) {
-  const tables = makeTables({ ...options, exactDepth: 0 });
-  tables.exactPhaseOne = { maximumDepth: options.exactDepth ?? 8, byteLength: Math.ceil(phaseOneSymmetry.denseSize / 2) };
+  const distanceBuilder = options.distanceBuilder ?? makeNativePairBuilder(new URL('./pair-builder.wasm', import.meta.url), null, { allPairs: true });
+  const tables = makeTables({ ...options, exactDepth: 0, distanceBuilder });
+  tables.exactPhaseOne = { maximumDepth: options.exactDepth ?? 9, byteLength: Math.ceil(phaseOneSymmetry.denseSize / 4) };
   tables.nativeSolve = createNativeSolver(tables, phaseOneSymmetry, turns, phaseOneCoordinates, permutationIndex, new URL('./solver.wasm', import.meta.url));
+  tables.nativeSolve.earlyCorner(options.earlyCorner ?? false);
   return tables;
 }
 
@@ -818,7 +821,7 @@ export function moveText(moves) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const inputDirectory = process.env.MAKEFUN_INPUT_DIR ?? '/input';
   const outputDirectory = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-  const tables = makeNativeTables();
+  const tables = makeNativeTables({ exactDepth: 9 });
   const cubes = Array.from({ length: 10 }, (unused, index) => decode(readFileSync(join(inputDirectory, 'i' + String(index + 1).padStart(3, '0'), 'cube.txt'), 'utf8')));
   const answers = solvePairSet(cubes, tables, 16000000, { preBudget: 250000, preTwoBudget: 25000, preExtraBudget: 25000, preThreeBudget: 50000, preThreeLimit: 32, adaptiveBudget: 180000000, shortNumerator: 1, mediumNumerator: 2, extraBudget: 20000000, extraFrameBudget: 2000000, lateBudget: 20000000, lateFrameBudget: 2000000, refinePremoveBudget: 20000000, refinePremoveFrameBudget: 500000, pair14Budget: 20000000, pair14FrameBudget: 500000 });
   for (let index = 1; index <= 10; index++) {

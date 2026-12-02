@@ -30,7 +30,7 @@ export function createNativeSolver(tables, symmetry, turns, coordinatesOf, permu
     if (index === 24) continue;
     const array = arrays[index];
     if (array === undefined && index === 16) {
-      metadata[index] = allocate(Math.ceil(symmetry.denseSize / 2));
+      metadata[index] = allocate(Math.ceil(symmetry.denseSize / 4));
       continue;
     }
     metadata[index] = allocate(array.byteLength);
@@ -48,7 +48,7 @@ export function createNativeSolver(tables, symmetry, turns, coordinatesOf, permu
     if (count === 0) throw new Error('Dense neighborhood queue exceeded');
     tables.exactPhaseOne.count = count;
     tables.exactPhaseOne.histogram = Uint32Array.from(new Uint32Array(memory.buffer, native.exact_histogram_ptr(), tables.exactPhaseOne.maximumDepth + 1));
-    tables.exactPhaseOne.packedDistances = new Uint8Array(memory.buffer, metadata[16], Math.ceil(symmetry.denseSize / 2));
+    tables.exactPhaseOne.packedDistances = new Uint8Array(memory.buffer, metadata[16], Math.ceil(symmetry.denseSize / 4));
   }
   if (typeof native.build_full_maps === 'function') {
     const limit = 11;
@@ -68,7 +68,7 @@ export function createNativeSolver(tables, symmetry, turns, coordinatesOf, permu
     native.configure_full(mappingAddress, twistAddress, dataAddress, limit);
     tables.fullCorner = { maximumBound: limit, byteLength: packed.length + 40320 * 4 + 2187 * 16 * 2,
       get: (corner, twist) => native.mod_root(corner, twist) };
-    tables.exactPhaseOne.packedDistances = new Uint8Array(memory.buffer, metadata[16], Math.ceil(symmetry.denseSize / 2));
+    tables.exactPhaseOne.packedDistances = new Uint8Array(memory.buffer, metadata[16], Math.ceil(symmetry.denseSize / 4));
   }
   const solve = (cube, unusedTables, budget = 3000000, incumbent = null, options = {}) => {
     new Uint8Array(memory.buffer, cubeAddress, 40).set(cube);
@@ -81,8 +81,20 @@ export function createNativeSolver(tables, symmetry, turns, coordinatesOf, permu
     if (length < 0) throw new Error('No two-phase solution');
     return Array.from(new Uint8Array(memory.buffer, native.solution_ptr(), length));
   };
+  solve.verifySteps = () => native.verify_exact_steps();
+  solve.exactBound = cube => native.exact_distance_bound(...coordinatesOf(cube));
+  solve.exactChild = (cube, parent) => native.exact_distance_child(...coordinatesOf(cube), parent);
+  solve.verifyExact = reference => {
+    const referenceAddress = allocate(reference.length);
+    new Uint8Array(memory.buffer, referenceAddress, reference.length).set(reference);
+    const count = native.verify_exact_residues(referenceAddress, symmetry.denseSize);
+    tables.exactPhaseOne.packedDistances = new Uint8Array(memory.buffer, metadata[16], Math.ceil(symmetry.denseSize / 4));
+    solve.verifyShort = () => native.verify_exact_short(referenceAddress, symmetry.denseSize);
+    return count;
+  };
+  solve.earlyCorner = enabled => native.set_early_corner(enabled);
   if (typeof native.set_anytime === 'function') solve.anytime = enabled => native.set_anytime(enabled);
-  solve.stats = () => ({ nodes: native.stats_nodes(), memoryBytes: memory.buffer.byteLength, tableBytes: address - native.__heap_base.value, lazyNineStates: native.lazy_nine_states(), lazyTenStates: native.lazy_ten_states(), ...(typeof native.full_checks === 'function' ? { fullChecks: native.full_checks(), fullRejections: native.full_rejections() } : {}) });
+  solve.stats = () => ({ nodes: native.stats_nodes(), exactSortedStates: native.exact_sorted_states(), memoryBytes: memory.buffer.byteLength, tableBytes: address - native.__heap_base.value, lazyNineStates: native.lazy_nine_states(), lazyTenStates: native.lazy_ten_states(), ...(typeof native.full_checks === 'function' ? { fullChecks: native.full_checks(), fullRejections: native.full_rejections() } : {}) });
   solve.bound = cube => native.phase_one_bound(...coordinatesOf(cube));
   solve.boundTwo = (corner, edge, middle) => native.phase_two_bound(corner, edge, middle);
   return solve;
