@@ -907,12 +907,37 @@ export function solveMirrorSet(cubes, tables, budget, options = {}) {
   return result.answers;
 }
 
+export function refineDepthFourteen(cubes, original, tables, options = {}) {
+  const previousCore = tables.anytimeCore;
+  const native = previousCore ?? tables.nativeSolve;
+  const adapter = (cube, stateTables, budget, incumbent, settings) => native(cube, stateTables, budget, incumbent, { ...settings, phaseOneLimit: 14, refinementMinimumDepth: 14 });
+  adapter.stats = native.stats;
+  adapter.bound = native.bound;
+  adapter.anytime = native.anytime;
+  tables.anytimeCore = adapter;
+  try {
+    const result = refineMirrorAnswers(cubes, original, tables, { ...options, mirrorBudget: options.mirror14Budget ?? 20000000, mirrorFrameBudget: options.mirror14FrameBudget ?? 2000000 });
+    result.profile.depth = 14;
+    return result;
+  } finally {
+    tables.anytimeCore = previousCore;
+  }
+}
+
+export function solveMirrorFourteenSet(cubes, tables, budget, options = {}) {
+  const original = solveMirrorSet(cubes, tables, budget, options);
+  const result = refineDepthFourteen(cubes, original, tables, options);
+  const previousStats = tables.nativeSolve.stats;
+  tables.nativeSolve.stats = () => ({ ...previousStats(), mirror14: { ...result.profile } });
+  return result.answers;
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const inputDirectory = process.env.MAKEFUN_INPUT_DIR ?? '/input';
   const outputDirectory = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
   const tables = makeNativeTables({ exactDepth: 9, earlyCorner: false });
   const cubes = Array.from({ length: 10 }, (unused, index) => decode(readFileSync(join(inputDirectory, 'i' + String(index + 1).padStart(3, '0'), 'cube.txt'), 'utf8')));
-  const answers = solveMirrorSet(cubes, tables, 16000000, { preBudget: 300000, preTwoBudget: 25000, preExtraBudget: 25000, preThreeBudget: 50000, preThreeLimit: 32, adaptiveBudget: 180000000, shortNumerator: 1, mediumNumerator: 2, extraBudget: 20000000, extraFrameBudget: 2000000, lateBudget: 20000000, lateFrameBudget: 2000000, refinePremoveBudget: 20000000, refinePremoveFrameBudget: 500000, pair14Budget: 20000000, pair14FrameBudget: 500000, mirrorBudget: 40000000, mirrorFrameBudget: 2000000 });
+  const answers = solveMirrorFourteenSet(cubes, tables, 16000000, { preBudget: 300000, preTwoBudget: 25000, preExtraBudget: 25000, preThreeBudget: 50000, preThreeLimit: 32, adaptiveBudget: 180000000, shortNumerator: 1, mediumNumerator: 2, extraBudget: 20000000, extraFrameBudget: 2000000, lateBudget: 20000000, lateFrameBudget: 2000000, refinePremoveBudget: 20000000, refinePremoveFrameBudget: 500000, pair14Budget: 20000000, pair14FrameBudget: 500000, mirrorBudget: 40000000, mirrorFrameBudget: 2000000, mirror14Budget: 20000000, mirror14FrameBudget: 2000000 });
   for (let index = 1; index <= 10; index++) {
     const id = 'i' + String(index).padStart(3, '0');
     mkdirSync(join(outputDirectory, id), { recursive: true });

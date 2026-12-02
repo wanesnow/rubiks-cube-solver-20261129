@@ -170,3 +170,10 @@ after each axis and inverse frame. It preserves every earlier answer and accepts
 only strict move-count improvements. This depth-thirteen pass shares 40,000,000
 move attempts over the set, with at most 2,000,000 attempts per transformed state.
 All corner/edge orientations and move mappings are independently replay-checked.
+
+An additional depth-fourteen geometric refinement retains that entire prefix.
+Its fixed allowance is 20,000,000 move attempts over the set, at most 2,000,000
+per transformed state. It uses the same independently validated symmetry maps
+and native search, accepts only shorter solutions, and restores the earlier
+search adapter after the pass. No table, original search cap, or byte of an
+earlier answer is changed unless a strict move-count improvement is found.
