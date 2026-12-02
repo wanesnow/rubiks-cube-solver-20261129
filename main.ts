@@ -818,12 +818,101 @@ export function moveText(moves) {
   return moves.map(move => faceNames[Math.floor(move / 3)] + ['', '2', "'"][move % 3]).join(' ') + '\n';
 }
 
+export function mirrorTransformCube(cube, symmetry) {
+  const { corners, edges, determinant, swapped } = phaseOneSymmetry.transforms[symmetry];
+  const target = new Uint8Array(40);
+  for (let position = 0; position < 8; position++) {
+    target[corners[position]] = corners[cube[position]];
+    target[8 + corners[position]] = determinant === 1 ? cube[8 + position] : (3 - cube[8 + position]) % 3;
+  }
+  for (let position = 0; position < 12; position++) {
+    const piece = cube[16 + position];
+    target[16 + edges[position]] = edges[piece];
+    target[28 + edges[position]] = cube[28 + position] ^ (swapped && ((piece >= 8) !== (position >= 8)) ? 1 : 0);
+  }
+  return target;
+}
+
+export const mirrorSymmetryMoves = phaseOneSymmetry.transforms.map((unused, symmetry) => turns.map(turn => {
+  const transformed = mirrorTransformCube(turn, symmetry);
+  const move = turns.findIndex(candidate => candidate.every((value, index) => value === transformed[index]));
+  if (move < 0) throw new Error('Symmetry does not map a primitive face move');
+  return move;
+}));
+const mirrorAxisMoves = [0, 1, 2].map(frame => turns.map(turn => {
+  const transformed = changeFrame(turn, frame);
+  return turns.findIndex(candidate => candidate.every((value, index) => value === transformed[index]));
+}));
+const mirrorSymmetries = mirrorSymmetryMoves.map((moves, symmetry) => ({ moves, symmetry })).filter(({ moves }) => moves.some((move, index) => move !== index)).map(({ symmetry }) => symmetry);
+
+export function refineMirrorAnswers(cubes, original, tables, options = {}) {
+  const answers = original.map(answer => answer.slice());
+  const native = tables.anytimeCore ?? tables.nativeSolve;
+  const profile = { candidates: 0, calls: 0, attempts: 0, improvements: 0, saved: 0, depth: 13 };
+  let remaining = options.mirrorBudget ?? 20000000;
+  if (remaining <= 32 || typeof native?.anytime !== 'function') return { answers, profile };
+  const candidates = [];
+  for (let index = 0; index < cubes.length; index++) {
+    if (answers[index].length <= 14) continue;
+    for (let inverted = 0; inverted < 2; inverted++) {
+      const source = inverted ? inverse(cubes[index]) : cubes[index];
+      for (let frame = 0; frame < 3; frame++) {
+        const oriented = changeFrame(source, frame);
+        for (const symmetry of mirrorSymmetries) {
+          const state = mirrorTransformCube(oriented, symmetry);
+          candidates.push({ index, inverted, frame, symmetry, state, bound: native.bound?.(state) ?? 0, done: false });
+        }
+      }
+    }
+  }
+  profile.candidates = candidates.length;
+  native.anytime(1);
+  const deeper = { ...options, phaseOneLimit: 13, refinementMinimumDepth: 13 };
+  try {
+    while (remaining > 32) {
+      let chosen = null;
+      for (const candidate of candidates) {
+        if (candidate.done || answers[candidate.index].length <= 14) continue;
+        if (chosen === null || answers[candidate.index].length > answers[chosen.index].length || answers[candidate.index].length === answers[chosen.index].length && candidate.bound < chosen.bound) chosen = candidate;
+      }
+      if (chosen === null) break;
+      chosen.done = true;
+      const best = answers[chosen.index];
+      const incumbent = (chosen.inverted ? inverseMoves(best) : best).map(move => mirrorSymmetryMoves[chosen.symmetry][mirrorAxisMoves[chosen.frame][move]]);
+      const allowance = Math.min(options.mirrorFrameBudget ?? 500000, remaining - 32);
+      const result = native(chosen.state, tables, allowance, incumbent, deeper);
+      const attempted = native.stats().nodes;
+      remaining -= attempted;
+      profile.attempts += attempted;
+      profile.calls++;
+      const mapped = result.map(move => mirrorAxisMoves[chosen.frame].indexOf(mirrorSymmetryMoves[chosen.symmetry].indexOf(move)));
+      const answer = simplify(chosen.inverted ? inverseMoves(mapped) : mapped);
+      if (answer.length < best.length) {
+        answers[chosen.index] = answer;
+        profile.improvements++;
+        profile.saved += best.length - answer.length;
+      }
+    }
+  } finally {
+    native.anytime(0);
+  }
+  return { answers, profile };
+}
+
+export function solveMirrorSet(cubes, tables, budget, options = {}) {
+  const original = solvePairSet(cubes, tables, budget, options);
+  const result = refineMirrorAnswers(cubes, original, tables, options);
+  const previousStats = tables.nativeSolve.stats;
+  if (typeof previousStats === 'function') tables.nativeSolve.stats = () => ({ ...previousStats(), mirror13: { ...result.profile } });
+  return result.answers;
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const inputDirectory = process.env.MAKEFUN_INPUT_DIR ?? '/input';
   const outputDirectory = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
   const tables = makeNativeTables({ exactDepth: 9, earlyCorner: false });
   const cubes = Array.from({ length: 10 }, (unused, index) => decode(readFileSync(join(inputDirectory, 'i' + String(index + 1).padStart(3, '0'), 'cube.txt'), 'utf8')));
-  const answers = solvePairSet(cubes, tables, 16000000, { preBudget: 300000, preTwoBudget: 25000, preExtraBudget: 25000, preThreeBudget: 50000, preThreeLimit: 32, adaptiveBudget: 180000000, shortNumerator: 1, mediumNumerator: 2, extraBudget: 20000000, extraFrameBudget: 2000000, lateBudget: 20000000, lateFrameBudget: 2000000, refinePremoveBudget: 20000000, refinePremoveFrameBudget: 500000, pair14Budget: 20000000, pair14FrameBudget: 500000 });
+  const answers = solveMirrorSet(cubes, tables, 16000000, { preBudget: 300000, preTwoBudget: 25000, preExtraBudget: 25000, preThreeBudget: 50000, preThreeLimit: 32, adaptiveBudget: 180000000, shortNumerator: 1, mediumNumerator: 2, extraBudget: 20000000, extraFrameBudget: 2000000, lateBudget: 20000000, lateFrameBudget: 2000000, refinePremoveBudget: 20000000, refinePremoveFrameBudget: 500000, pair14Budget: 20000000, pair14FrameBudget: 500000, mirrorBudget: 40000000, mirrorFrameBudget: 2000000 });
   for (let index = 1; index <= 10; index++) {
     const id = 'i' + String(index).padStart(3, '0');
     mkdirSync(join(outputDirectory, id), { recursive: true });

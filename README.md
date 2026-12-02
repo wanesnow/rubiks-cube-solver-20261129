@@ -19,7 +19,7 @@ Another 432 canonical two-premove variants include opposite quarters and other
 second turns. From 1,392 canonical three-premove prefixes per frame, a stable
 phase-one-bound ranking selects up to 32 searches per frame. All refinements
 preserve the best solution from the earlier stages.
-The fixed caps are 16,000,000 attempts per base frame, 250,000 per one-quarter
+The fixed caps are 16,000,000 attempts per base frame, 300,000 per one-quarter
 variant, 25,000 per two-premove variant and 50,000 per selected three-premove
 variant. Premove search uses one quarter of its cap when the actual current answer
 has at most sixteen moves, half for seventeen, and the full cap for longer answers.
@@ -163,3 +163,10 @@ and fixed-work answers are independently checked against the earlier kernel.
 Singleton premove allowance is 300,000 attempts; shared
 depth-thirteen allowance is 180,000,000 attempts. All two-/three-premove caps remain
 unchanged. Early corner-goal pruning is disabled.
+
+A final fixed-work pass diversifies the move ordering through the fifteen
+nonidentity geometric UD-axis symmetries, including reflected conjugations,
+after each axis and inverse frame. It preserves every earlier answer and accepts
+only strict move-count improvements. This depth-thirteen pass shares 40,000,000
+move attempts over the set, with at most 2,000,000 attempts per transformed state.
+All corner/edge orientations and move mappings are independently replay-checked.
